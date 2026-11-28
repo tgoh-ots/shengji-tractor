@@ -135,12 +135,17 @@ fn action_log_probability(sim: &PlayPhase, actor: PlayerID, observed: &[Card], d
             EnochFeatures::empty(),
         )
     };
+    let listed = ranked
+        .iter()
+        .position(|candidate| same_cards(&candidate.cards, observed));
+    // A forced play says nothing about the hand it was forced from. (The list
+    // is capped well above one, so a single entry is the whole legal set.)
+    if ranked.len() == 1 && listed.is_some() {
+        return 0.0;
+    }
     // A play the policy did not even propose ranks just below everything it did.
     let options = ranked.len() + 1;
-    let rank = ranked
-        .iter()
-        .position(|candidate| same_cards(&candidate.cards, observed))
-        .unwrap_or(ranked.len());
+    let rank = listed.unwrap_or(ranked.len());
     // Normalised truncated geometric: (1 − ρ) ρ^rank / (1 − ρ^options).
     (1.0 - decay).ln() + rank as f64 * decay.ln() - (1.0 - decay.powi(options as i32)).ln()
 }
@@ -161,6 +166,24 @@ pub fn evidence_for_world(
     let history = view.public_play_history();
     let current = view.trick().played_cards();
     if history.is_empty() && current.is_empty() {
+        return Evidence::NotApplicable;
+    }
+    // How each lead was READ is public and must be replayed as recorded: with
+    // three or more decks the same cards can be a triple and a pair or a tractor
+    // and a single, the two readings can have different winners, and the engine's
+    // default reading is not always the one the leader chose. Replaying the
+    // default would judge the true deal impossible. Snapshots from before the
+    // readings were recorded cannot be replayed faithfully.
+    let recorded_formats = view.public_trick_formats();
+    let lead_format = |trick_index: usize| {
+        if trick_index < history.len() {
+            recorded_formats.get(trick_index).and_then(Option::as_ref)
+        } else {
+            view.trick().trick_format()
+        }
+    };
+    let tricks_to_replay = history.len() + usize::from(!current.is_empty());
+    if (0..tricks_to_replay).any(|trick_index| lead_format(trick_index).is_none()) {
         return Evidence::NotApplicable;
     }
     if history
@@ -207,7 +230,7 @@ pub fn evidence_for_world(
         .chain(std::iter::once(current))
         .enumerate()
     {
-        for entry in trick {
+        for (position, entry) in trick.iter().enumerate() {
             if sim.trick().next_player() != Some(entry.id) {
                 return Evidence::Inconsistent;
             }
@@ -216,8 +239,17 @@ pub fn evidence_for_world(
                     action_log_probability(&sim, entry.id, &entry.cards, config.decay);
             }
             // The full rules check on purpose: an observed follow that would be
-            // ILLEGAL with this world's cards proves the world wrong.
-            if sim.play_cards(entry.id, &entry.cards).is_err() {
+            // ILLEGAL with this world's cards proves the world wrong. A lead is
+            // replayed under the reading it was actually given.
+            let hint = if position == 0 {
+                lead_format(index).map(|format| format.units())
+            } else {
+                None
+            };
+            if sim
+                .play_cards_with_hint(entry.id, &entry.cards, hint)
+                .is_err()
+            {
                 return Evidence::Inconsistent;
             }
             // A lead that this world's hands would have cut down as a failed
@@ -370,6 +402,119 @@ mod tests {
             }
         }
         assert!(scored > 30, "only {scored} positions were actually scored");
+    }
+
+    /// The same property with three decks, where a lead can be READ more than
+    /// one way. AAAKK led as a triple and a pair is beaten by a trump triple and
+    /// pair; read as the engine's default (a tractor and a single) it is not, so
+    /// a replay that ignored the recorded reading found a different winner and
+    /// ruled the true deal out — for every observer, with or without the policy
+    /// model.
+    #[test]
+    fn the_true_deal_is_not_ruled_out_by_a_lead_read_differently_from_the_default() {
+        use crate::settings::{GameMode, PropagatedState};
+        use shengji_mechanics::deck::Deck;
+        use shengji_mechanics::hands::Hands;
+        use shengji_mechanics::trick::{TractorRequirements, TrickUnit};
+        use shengji_mechanics::types::{Card, Number::*, Suit::*, Trump};
+
+        let mut propagated = PropagatedState::default();
+        let ids = (0..4)
+            .map(|index| propagated.add_player(format!("p{index}")).unwrap().0)
+            .collect::<Vec<_>>();
+        propagated.set_num_decks(Some(3)).unwrap();
+        let trump = Trump::Standard {
+            suit: Hearts,
+            number: Two,
+        };
+        let card = |suit, number| Card::Suited { suit, number };
+        let lead = [
+            card(Clubs, Ace),
+            card(Clubs, Ace),
+            card(Clubs, Ace),
+            card(Clubs, King),
+            card(Clubs, King),
+        ];
+        let ruff = [
+            card(Hearts, Five),
+            card(Hearts, Five),
+            card(Hearts, Five),
+            card(Hearts, Nine),
+            card(Hearts, Nine),
+        ];
+        let third = [Three, Four, Five, Six, Seven].map(|number| card(Clubs, number));
+        let fourth = [Eight, Nine, Ten, Jack, Queen].map(|number| card(Clubs, number));
+        let mut hands = Hands::new(ids.iter().copied());
+        hands.set_trump(trump);
+        let deal = [
+            (lead, [Three, Four]),
+            (ruff, [Five, Six]),
+            (third, [Seven, Eight]),
+            (fourth, [Nine, Ten]),
+        ];
+        for (id, (played, kept)) in ids.iter().zip(deal) {
+            let rest = kept.map(|number| card(Diamonds, number));
+            hands
+                .add(*id, played.into_iter().chain(rest).collect::<Vec<_>>())
+                .unwrap();
+        }
+        let mut play = PlayPhase::new(
+            propagated,
+            3,
+            GameMode::Tractor,
+            hands,
+            vec![],
+            trump,
+            ids[0],
+            ids[0],
+            vec![ids[0], ids[2]],
+            vec![],
+            vec![Deck::default(); 3],
+            vec![],
+        )
+        .unwrap();
+
+        let triple_and_pair =
+            TrickUnit::find_plays(trump, TractorRequirements::default(), lead.iter().copied())
+                .into_iter()
+                .find(|units| {
+                    units.len() == 2
+                        && units
+                            .iter()
+                            .all(|unit| matches!(unit, TrickUnit::Repeated { .. }))
+                })
+                .expect("a triple and a pair is a valid reading of AAAKK");
+        play.play_cards_with_hint(ids[0], &lead, Some(&triple_and_pair))
+            .unwrap();
+        play.play_cards(ids[1], &ruff).unwrap();
+        play.play_cards(ids[2], &third).unwrap();
+        play.play_cards(ids[3], &fourth).unwrap();
+        play.finish_trick().unwrap();
+        assert_eq!(
+            play.trick().next_player(),
+            Some(ids[1]),
+            "the ruff wins under the reading the leader chose"
+        );
+        play.play_cards(ids[1], &[card(Diamonds, Five)]).unwrap();
+
+        for observer in [ids[0], ids[2], ids[3]] {
+            let view = view_for(&play, observer);
+            for config in [
+                InferenceConfig::default(),
+                InferenceConfig {
+                    decay: 1.0,
+                    ..InferenceConfig::default()
+                },
+            ] {
+                assert!(
+                    matches!(
+                        evidence_for_world(&view, &play, observer, config),
+                        Evidence::LogLikelihood(_)
+                    ),
+                    "the true deal must stay possible for {observer:?}"
+                );
+            }
+        }
     }
 
     /// The evidence must carry information: on average the true deal explains

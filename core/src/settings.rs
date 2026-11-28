@@ -608,9 +608,15 @@ impl PropagatedState {
         self.special_decks = special_decks;
         // A custom kitty size was validated against the PREVIOUS decks. A
         // shorter special deck can leave it larger than the whole deck, which
-        // underflowed (and panicked) when the hand was dealt. Fall back to the
-        // automatic size, exactly as changing the number of decks does.
-        messages.extend(self.set_kitty_size(None)?);
+        // underflowed (and panicked) when the hand was dealt. Re-validate it
+        // against the new decks and fall back to the automatic size only if it
+        // no longer fits — "load saved settings" sends the kitty size BEFORE the
+        // special decks, so resetting unconditionally would discard it.
+        if let Some(size) = self.kitty_size.take() {
+            if self.set_kitty_size(Some(size)).is_err() {
+                messages.push(MessageVariant::KittySizeSet { size: None });
+            }
+        }
 
         messages.push(MessageVariant::SpecialDecksSet {
             special_decks: self.special_decks.clone(),

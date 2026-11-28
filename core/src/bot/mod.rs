@@ -1340,6 +1340,45 @@ fn bot_reset_confirmer(state: &GameState) -> Option<PlayerID> {
         .find(|id| *id != requester && bot_for(state, *id).is_some())
 }
 
+/// Let a bot confirm a pending reset when every OTHER human at the table is
+/// absent, as judged by `is_present` (the server knows who has a live
+/// connection; the game state does not).
+///
+/// [`bot_reset_confirmer`] refuses to confirm while another human is seated, so
+/// that one player cannot throw away a hand the other is still playing. But a
+/// human who has left for good is still "seated" — nothing can remove a seat
+/// mid-hand — and without this the player who stayed could never reset the
+/// table. Only a seated player's request qualifies, never an observer's.
+/// Returns the broadcasts of the confirmation, or nothing if it does not apply.
+pub fn confirm_reset_for_absent_humans(
+    game: &mut InteractiveGame,
+    is_present: impl Fn(PlayerID) -> bool,
+    logger: &Logger,
+) -> Result<Vec<(BroadcastMessage, String)>, Error> {
+    let confirmer = {
+        let state = &game.dump_state()?;
+        let Some(requester) = state.player_requested_reset() else {
+            return Ok(vec![]);
+        };
+        let players = state.propagated().players();
+        let requester_is_seated = players.iter().any(|p| p.id == requester);
+        let another_human_is_here = players
+            .iter()
+            .any(|p| p.id != requester && bot_for(state, p.id).is_none() && is_present(p.id));
+        if !requester_is_seated || another_human_is_here {
+            return Ok(vec![]);
+        }
+        players
+            .iter()
+            .map(|p| p.id)
+            .find(|id| *id != requester && bot_for(state, *id).is_some())
+    };
+    match confirmer {
+        Some(bot) => game.interact(Action::ResetGame, bot, logger),
+        None => Ok(vec![]),
+    }
+}
+
 /// Look up the bot difficulty for the given player id, if it is a registered bot.
 fn bot_for(state: &GameState, id: PlayerID) -> Option<BotDifficulty> {
     state.propagated().is_bot(id)

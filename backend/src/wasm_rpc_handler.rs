@@ -1,4 +1,5 @@
 use axum::{http::StatusCode, response::IntoResponse, Json};
+use shengji_mechanics::trick::{TrickFormat, TrickUnit};
 use shengji_types::wasm_rpc::{
     BatchCardInfoResponse, NextThresholdReachableResponse, WasmRpcRequest, WasmRpcResponse,
 };
@@ -55,6 +56,39 @@ const MAX_CARD_INFO_BATCH: usize = 512;
 /// Largest number of decks a scoring request may describe.
 const MAX_DECKS_PER_REQUEST: usize = 16;
 
+/// Largest single unit — one tuple, or one whole tractor — in a posted trick
+/// format.
+///
+/// The format matcher enumerates the integer partitions of each unit's size and
+/// caches them for the life of the process, and that grows steeply: 16 cards
+/// cost tens of milliseconds once, 20 over a second, 30 minutes. A request's
+/// `trick_format` is the client's claim, not something derived from real cards,
+/// so its unit sizes are bounded here like every other size. A real unit is
+/// bounded by what one hand can hold: an eight-pair tractor is already 16 cards.
+const MAX_TRICK_UNIT_CARDS: usize = 16;
+
+fn check_trick_format(format: &TrickFormat) -> Result<(), String> {
+    let mut total = 0usize;
+    for unit in format.units() {
+        // Not `TrickUnit::size`: that multiplies two attacker-chosen numbers.
+        let size = match unit {
+            TrickUnit::Repeated { count, .. } => *count,
+            TrickUnit::Tractor { count, members } => count.saturating_mul(members.len()),
+        };
+        if size == 0 {
+            return Err("trick format contains an empty unit".to_string());
+        }
+        if size > MAX_TRICK_UNIT_CARDS {
+            return Err(too_many("trick unit", size, MAX_TRICK_UNIT_CARDS));
+        }
+        total = total.saturating_add(size);
+    }
+    if total > MAX_CARDS_PER_REQUEST {
+        return Err(too_many("trick format", total, MAX_CARDS_PER_REQUEST));
+    }
+    Ok(())
+}
+
 fn too_many(what: &str, got: usize, max: usize) -> String {
     format!("{what} too large: {got} (maximum {max})")
 }
@@ -90,13 +124,17 @@ fn validate_request(request: &WasmRpcRequest) -> Result<(), String> {
         WasmRpcRequest::FindViablePlays(req) => check_cards(req.cards.len()),
         WasmRpcRequest::CanPlayCards(req) => {
             check_cards(req.cards.len())?;
-            check_hands(req.hands.total_cards())
+            check_hands(req.hands.total_cards())?;
+            req.trick.trick_format().map_or(Ok(()), check_trick_format)
         }
         WasmRpcRequest::SortAndGroupCards(req) => check_cards(req.cards.len()),
         // `hands` is COUNT-encoded (`{card: n}`), so the body limit does not
         // bound it: a few bytes can claim billions of cards, which the handlers
         // then expand into a vector.
-        WasmRpcRequest::DecomposeTrickFormat(req) => check_hands(req.hands.total_cards()),
+        WasmRpcRequest::DecomposeTrickFormat(req) => {
+            check_hands(req.hands.total_cards())?;
+            check_trick_format(&req.trick_format)
+        }
         WasmRpcRequest::FindValidBids(req) => check_hands(req.hands.total_cards()),
         WasmRpcRequest::NextThresholdReachable(req) => check_decks(req.decks.len()),
         WasmRpcRequest::ExplainScoring(req) => check_decks(req.decks.len()),
@@ -253,6 +291,72 @@ mod tests {
                 message
             ),
             other => panic!("expected an Error response, got {:?}", other),
+        }
+    }
+
+    /// A trick format is the client's claim. Its unit sizes drive a partition
+    /// enumeration, so a pair inflated to a 30-of-a-kind must be refused before
+    /// that runs — and a real pair must still be answered.
+    #[tokio::test]
+    async fn absurd_trick_format_units_are_rejected_without_being_decomposed() {
+        let server = test_app();
+        let trump = Trump::Standard {
+            suit: Suit::Hearts,
+            number: Number::Two,
+        };
+        let mut hands = shengji_mechanics::hands::Hands::new([PlayerID(0)]);
+        hands.add(PlayerID(0), [S_3, S_3, S_5]).unwrap();
+        let request = WasmRpcRequest::DecomposeTrickFormat(DecomposeTrickFormatRequest {
+            trick_format: TrickFormat::from_cards(
+                trump,
+                TractorRequirements::default(),
+                &[S_4, S_4],
+                None,
+                Default::default(),
+            )
+            .unwrap(),
+            hands,
+            player_id: PlayerID(0),
+            trick_draw_policy: Default::default(),
+        });
+        server
+            .post("/api/rpc")
+            .json(&request)
+            .await
+            .assert_status_ok();
+
+        fn inflate_count(value: &mut serde_json::Value, to: u64) -> bool {
+            match value {
+                serde_json::Value::Object(map) => {
+                    if let Some(count) = map.get_mut("count") {
+                        *count = serde_json::json!(to);
+                        return true;
+                    }
+                    map.values_mut().any(|inner| inflate_count(inner, to))
+                }
+                serde_json::Value::Array(items) => {
+                    items.iter_mut().any(|inner| inflate_count(inner, to))
+                }
+                _ => false,
+            }
+        }
+        for (count, expected) in [(30u64, "trick unit too large"), (0, "empty unit")] {
+            let mut body = serde_json::to_value(&request).unwrap();
+            let format_json = body
+                .as_object_mut()
+                .and_then(|request| request.get_mut("trick_format"))
+                .expect("the request serializes its trick format at the top level");
+            assert!(inflate_count(format_json, count), "no unit count found");
+            let response = server.post("/api/rpc").json(&body).await;
+            assert_eq!(response.status_code(), 400, "{}", response.text());
+            match response.json::<WasmRpcResponse>() {
+                WasmRpcResponse::Error { message } => assert!(
+                    message.contains(expected),
+                    "unexpected error text: {}",
+                    message
+                ),
+                other => panic!("expected an Error response, got {:?}", other),
+            }
         }
     }
 

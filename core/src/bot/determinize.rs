@@ -1308,7 +1308,27 @@ pub fn sample_hidden_hands_with_features_and_proposal<R: Rng>(
 /// How many freshly sampled worlds [`sample_hidden_hands_with_kitty_inference`]
 /// will try to reconcile with the burial model before giving up and returning a
 /// plain constraint-consistent world.
-const KITTY_INFERENCE_ATTEMPTS: usize = 6;
+/// Uniform holdings tried against the exact burial test before giving up on
+/// it. A try is cheap next to the rollouts a world is then used for, and mid-
+/// hand most holdings fail the test, so this is generous: at six, more than
+/// half of mid-hand worlds fell through to the approximation below.
+const KITTY_INFERENCE_ATTEMPTS: usize = 24;
+/// Trump-free-kitty holdings drawn for the approximate stage.
+const KITTY_INFERENCE_APPROX_ATTEMPTS: usize = 6;
+
+/// How the base sampler should lay out one draw.
+#[derive(Clone, Copy, Default)]
+struct BaseSample {
+    /// Hidden kitty positions only accept non-trump cards.
+    trump_free_kitty: bool,
+    /// Do NOT hold this seat's hand to the suits it has shown out of. Only for a
+    /// caller that treats `hand ∪ kitty` as one pool and re-divides it, and
+    /// enforces those voids on the result: a seat that buried its whole holding
+    /// in a suit is void in it BECAUSE those cards are in the pool. Barring them
+    /// from the hand positions would let them into the pool only through the
+    /// eight kitty positions, and so under-weight exactly those holdings.
+    pooled_with_kitty: Option<PlayerID>,
+}
 
 /// The cards the seat that handled the kitty would have buried out of `pool`
 /// (its 25 dealt cards plus the 8 it picked up).
@@ -1375,6 +1395,24 @@ enum KittyResplit {
 /// burial rule, consistent with everything seen since". This draws from it by
 /// taking the uniform sample's 33 cards and re-applying the rule, rejecting
 /// samples the subsequent play has ruled out.
+/// Whether the burial model has anything to say from this seat: somebody else
+/// buried a kitty that is still wholly hidden, and everything that seat has
+/// played since is on record.
+fn kitty_model_applies(view: &PlayPhase, me: PlayerID) -> bool {
+    let exchanger = view.exchanger();
+    let (kitty_template, _) = view.piles_for_determinization();
+    exchanger != me
+        && !kitty_template.is_empty()
+        && kitty_template.iter().all(|card| *card == Card::Unknown)
+        && view.public_history_complete()
+        && !view
+            .public_play_history()
+            .iter()
+            .flatten()
+            .chain(view.trick().played_cards())
+            .any(|entry| entry.id == exchanger && entry.cards.contains(&Card::Unknown))
+}
+
 fn resplit_exchanger_and_kitty(
     view: &PlayPhase,
     me: PlayerID,
@@ -1384,11 +1422,7 @@ fn resplit_exchanger_and_kitty(
 ) -> KittyResplit {
     let exchanger = view.exchanger();
     let (kitty_template, _) = view.piles_for_determinization();
-    if exchanger == me
-        || kitty_template.is_empty()
-        || kitty_template.iter().any(|card| *card != Card::Unknown)
-        || !view.public_history_complete()
-    {
+    if !kitty_model_applies(view, me) {
         return KittyResplit::NotApplicable;
     }
 
@@ -1505,22 +1539,39 @@ pub fn sample_hidden_hands_with_kitty_inference<R: Rng>(
     proposal: Option<&dyn HiddenAssignmentProposal>,
 ) -> Option<(DeterminizedWorld, bool)> {
     let base_features = features.without(EnochFeatures::KITTY_INFERENCE);
+    let plain = BaseSample::default();
+    if !kitty_model_applies(view, me) {
+        return sample_hidden_hands_inner(view, me, rng, proposal, base_features, plain)
+            .map(|world| (world, false));
+    }
     let knowledge = Knowledge::from_play_view_with_features(view, me, base_features);
     let accept = |play: PlayPhase| {
         history_constraints_satisfied(view, &play, base_features)
             .then_some((DeterminizedWorld { play }, true))
     };
+    // The exchanger's hand and the kitty are drawn as ONE pool (see
+    // `BaseSample::pooled_with_kitty`); the re-split enforces its voids. Such a
+    // draw is never returned as it stands.
+    let pooled = Some(view.exchanger());
 
-    // 1. EXACT. The exchanger's original 33 cards were a uniform draw, so a
-    //    uniform sample of its still-hidden cards, split by the rule and kept
-    //    only when that split is consistent with the cards it has since played,
-    //    is a draw from the true posterior.
-    let mut uniform_fallback: Option<DeterminizedWorld> = None;
+    // 1. EXACT. The exchanger's original 33 cards were a uniform draw (bidding
+    //    aside — see the module notes), so a uniform draw of its still-hidden
+    //    cards, split by the rule and kept only when that split is consistent
+    //    with everything it has played and shown since, is a draw from that
+    //    posterior.
     for _ in 0..KITTY_INFERENCE_ATTEMPTS {
-        let Some(world) = sample_hidden_hands_inner(view, me, rng, proposal, base_features, false)
-        else {
-            // An unsatisfiable base sample: let the caller's own retry loop decide.
-            return uniform_fallback.map(|world| (world, false));
+        let Some(world) = sample_hidden_hands_inner(
+            view,
+            me,
+            rng,
+            proposal,
+            base_features,
+            BaseSample {
+                trump_free_kitty: false,
+                pooled_with_kitty: pooled,
+            },
+        ) else {
+            break;
         };
         match resplit_exchanger_and_kitty(
             view,
@@ -1534,24 +1585,34 @@ pub fn sample_hidden_hands_with_kitty_inference<R: Rng>(
                     return Some(accepted);
                 }
             }
-            KittyResplit::NotApplicable => return Some((world, false)),
+            KittyResplit::NotApplicable => break,
             KittyResplit::Contradicted => {}
         }
-        uniform_fallback.get_or_insert(world);
     }
 
-    // 2. APPROXIMATE. Deep into a hand almost no uniform sample survives step 1:
-    //    the exchanger has played many cards, and a uniform draw of the rest
-    //    usually gives it so many trumps that the rule would have had to bury
-    //    cards it is known to have kept. Those rejections are information — its
+    // 2. APPROXIMATE. Deep into a hand few uniform draws survive step 1: the
+    //    exchanger has played many cards, and a uniform draw of the rest usually
+    //    gives it so many trumps that the rule would have had to bury cards it
+    //    is known to have kept. Those rejections are information — its
     //    remaining cards are trump-poorer than a uniform draw — so falling back
     //    to a uniform world would discard exactly what was just learned. Draw
-    //    instead from worlds whose kitty is trump-free (the one fact every
-    //    burial shares), which moves the belief most of the way, and re-split
-    //    those; first exactly, then by the rule applied to the unplayed cards.
+    //    instead from pools whose kitty positions are trump-free (the one fact
+    //    every burial shares), which moves the belief most of the way, and
+    //    re-split those; first exactly, then by the rule applied to the unplayed
+    //    cards. NOT a draw from the posterior: the proposal is not reweighted.
     let mut constrained: Vec<DeterminizedWorld> = Vec::new();
-    for _ in 0..KITTY_INFERENCE_ATTEMPTS {
-        match sample_hidden_hands_inner(view, me, rng, proposal, base_features, true) {
+    for _ in 0..KITTY_INFERENCE_APPROX_ATTEMPTS {
+        match sample_hidden_hands_inner(
+            view,
+            me,
+            rng,
+            proposal,
+            base_features,
+            BaseSample {
+                trump_free_kitty: true,
+                pooled_with_kitty: pooled,
+            },
+        ) {
             Some(world) => constrained.push(world),
             // "No trumps in the kitty" is unsatisfiable here (or simply wrong, if
             // a trump really was buried): stop asking for it.
@@ -1569,13 +1630,22 @@ pub fn sample_hidden_hands_with_kitty_inference<R: Rng>(
             }
         }
     }
-    // 3. Nothing fit: an ordinary constraint-consistent world, so this never
-    //    returns fewer worlds than the base sampler would.
-    constrained
-        .into_iter()
-        .next()
-        .or(uniform_fallback)
-        .map(|world| (world, false))
+    // 3. Nothing fit: an ordinary constraint-consistent world — with a trump-free
+    //    kitty if one exists — so this never returns fewer worlds than the base
+    //    sampler would.
+    sample_hidden_hands_inner(
+        view,
+        me,
+        rng,
+        proposal,
+        base_features,
+        BaseSample {
+            trump_free_kitty: true,
+            pooled_with_kitty: None,
+        },
+    )
+    .or_else(|| sample_hidden_hands_inner(view, me, rng, proposal, base_features, plain))
+    .map(|world| (world, false))
 }
 
 fn sample_hidden_hands_with_proposal_and_features<R: Rng>(
@@ -1585,20 +1655,23 @@ fn sample_hidden_hands_with_proposal_and_features<R: Rng>(
     proposal: Option<&dyn HiddenAssignmentProposal>,
     features: EnochFeatures,
 ) -> Option<DeterminizedWorld> {
-    sample_hidden_hands_inner(view, me, rng, proposal, features, false)
+    sample_hidden_hands_inner(view, me, rng, proposal, features, BaseSample::default())
 }
 
-/// The base constrained sampler. With `trump_free_kitty`, hidden kitty positions
-/// only accept non-trump cards.
+/// The base constrained sampler; `layout` adjusts one draw (see [`BaseSample`]).
 fn sample_hidden_hands_inner<R: Rng>(
     view: &PlayPhase,
     me: PlayerID,
     rng: &mut R,
     proposal: Option<&dyn HiddenAssignmentProposal>,
     features: EnochFeatures,
-    trump_free_kitty: bool,
+    layout: BaseSample,
 ) -> Option<DeterminizedWorld> {
-    let knowledge = Knowledge::from_play_view_with_features(view, me, features);
+    let trump_free_kitty = layout.trump_free_kitty;
+    let mut knowledge = Knowledge::from_play_view_with_features(view, me, features);
+    if let Some(seat) = layout.pooled_with_kitty {
+        knowledge.voids.remove(&seat);
+    }
     let configured_cards = view.configured_cards_for_determinization()?;
     let (kitty_template, removed_template) = view.piles_for_determinization();
     let kitty_template = kitty_template.to_vec();

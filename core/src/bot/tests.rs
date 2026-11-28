@@ -4833,6 +4833,72 @@ fn test_bot_does_not_confirm_a_reset_when_another_human_is_seated() {
     ));
 }
 
+/// ...unless that other human is seated but GONE. Nothing can remove a seat
+/// mid-hand, so without a stand-in the player who stayed could never reset.
+/// The server supplies who is connected; an observer's request never qualifies.
+#[test]
+fn test_bot_confirms_a_reset_when_the_other_humans_are_absent() {
+    use crate::bot::confirm_reset_for_absent_humans;
+
+    let logger = null_logger();
+    let mut game = InteractiveGame::new();
+    let (alice, _) = game.register("alice".to_string()).unwrap();
+    let (bob, _) = game.register("bob".to_string()).unwrap();
+    for _ in 0..2 {
+        game.interact(
+            Action::AddAIPlayer {
+                difficulty: BotDifficulty::Easy,
+            },
+            alice,
+            &logger,
+        )
+        .unwrap();
+    }
+    game.interact(Action::StartGame, alice, &logger).unwrap();
+    let (watcher, _) = game.register("watcher".to_string()).unwrap();
+    let in_play =
+        |game: &InteractiveGame| !matches!(game.dump_state().unwrap(), GameState::Initialize(_));
+
+    // Nothing pending: nothing happens.
+    assert!(
+        confirm_reset_for_absent_humans(&mut game, |_| false, &logger)
+            .unwrap()
+            .is_empty()
+    );
+
+    // An observer asks while every seated human is away: not theirs to end.
+    game.interact(Action::ResetGame, watcher, &logger).unwrap();
+    assert!(
+        confirm_reset_for_absent_humans(&mut game, |id| id == watcher, &logger)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(in_play(&game));
+    game.interact(Action::CancelResetGame, watcher, &logger)
+        .unwrap();
+
+    // Alice asks while Bob is connected: Bob decides.
+    game.interact(Action::ResetGame, alice, &logger).unwrap();
+    assert!(
+        confirm_reset_for_absent_humans(&mut game, |_| true, &logger)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(in_play(&game));
+
+    // Bob is gone: a bot stands in and the table resets.
+    assert!(
+        !confirm_reset_for_absent_humans(&mut game, |id| id == alice, &logger)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(
+        game.dump_state().unwrap(),
+        GameState::Initialize(_)
+    ));
+    let _ = bob;
+}
+
 /// "Make this bot an observer" removes the bot. It used to leave an observer
 /// nobody controls, which "seat all observers" later put back at the table as a
 /// human seat that could never act.
@@ -4937,6 +5003,52 @@ fn test_special_decks_reset_a_custom_kitty_size() {
 
     // Must be a clean error or a clean start -- never a panic.
     let _ = game.interact(Action::StartGame, host, &logger);
+}
+
+/// ...but a custom kitty size that still fits the new decks must survive.
+/// "Load saved settings" sends the kitty size first and the special decks last
+/// (even when there are none), so an unconditional reset silently dropped it.
+#[test]
+fn test_special_decks_keep_a_custom_kitty_size_that_still_fits() {
+    let logger = null_logger();
+    let mut game = InteractiveGame::new();
+    let (host, _) = game.register("host".to_string()).unwrap();
+    for _ in 0..3 {
+        game.interact(
+            Action::AddAIPlayer {
+                difficulty: BotDifficulty::Easy,
+            },
+            host,
+            &logger,
+        )
+        .unwrap();
+    }
+    let kitty_size = |game: &InteractiveGame| match game.dump_state().unwrap() {
+        GameState::Initialize(phase) => phase.propagated().kitty_size,
+        _ => panic!("still in the lobby"),
+    };
+    game.interact(Action::SetKittySize(Some(12)), host, &logger)
+        .unwrap();
+    game.interact(Action::SetSpecialDecks(vec![]), host, &logger)
+        .unwrap();
+    assert_eq!(kitty_size(&game), Some(12));
+
+    // One that no longer fits is dropped, and the clients are told.
+    game.interact(Action::SetKittySize(Some(104)), host, &logger)
+        .unwrap();
+    let tiny = shengji_mechanics::deck::Deck {
+        exclude_small_joker: true,
+        exclude_big_joker: true,
+        min: shengji_mechanics::types::Number::Ace,
+    };
+    let messages = game
+        .interact(Action::SetSpecialDecks(vec![tiny]), host, &logger)
+        .unwrap();
+    assert_eq!(kitty_size(&game), None);
+    assert!(messages.iter().any(|(message, _)| matches!(
+        message.variant(),
+        MessageVariant::KittySizeSet { size: None }
+    )));
 }
 
 /// A seat order that repeats a player must be refused; it used to pass (only
@@ -5336,6 +5448,50 @@ fn test_production_driver_completes_all_bot_hands() {
             }
         }
     }
+}
+
+/// What a server may discard when the last socket leaves: a lobby that never
+/// dealt a card, but not a hand in progress and not the pause BETWEEN hands
+/// (the initialize phase again, with the ranks so far still at stake).
+#[test]
+fn test_a_table_between_hands_still_has_progress_to_keep() {
+    let logger = null_logger();
+    let _budget = crate::bot::policy::scoped_search_budget_ms(3);
+    let mut game = InteractiveGame::new();
+    let (host, _) = game.register("host".to_string()).unwrap();
+    let mut bot_ids = vec![];
+    for _ in 0..4 {
+        let msgs = game
+            .interact(
+                Action::AddAIPlayer {
+                    difficulty: BotDifficulty::Easy,
+                },
+                host,
+                &logger,
+            )
+            .unwrap();
+        bot_ids.push(added_bot_id(&msgs));
+    }
+    game.interact(Action::MakeObserver(host), host, &logger)
+        .unwrap();
+    assert!(
+        !game.dump_state().unwrap().has_progress(),
+        "a configured lobby that never dealt has nothing to keep"
+    );
+
+    game.interact(Action::StartGame, bot_ids[0], &logger)
+        .unwrap();
+    assert!(game.dump_state().unwrap().has_progress());
+
+    drive_bots_like_production(&mut game, &logger, 20_000).unwrap();
+    game.interact(Action::StartNewGame, bot_ids[0], &logger)
+        .unwrap();
+    let between_hands = game.dump_state().unwrap();
+    assert!(matches!(between_hands, GameState::Initialize(_)));
+    assert!(
+        between_hands.has_progress(),
+        "the pause between hands must not look like an untouched lobby"
+    );
 }
 
 /// Step-3(c) regression: the NEW "no valid bids => implicitly done" rule must NOT

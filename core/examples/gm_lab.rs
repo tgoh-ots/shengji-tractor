@@ -23,6 +23,7 @@
 //!   gm_lab regret <deals> <seed> <armA> <armB> [oracle-rollouts]
 //!   gm_lab match  <pairs> <seed> <armA> <armB>
 //!
+//! `GM_LAB_DUMP=<path>` makes `regret` write its per-deal sums as CSV.
 //! `GM_LAB_KITTY=easy|expert|enoch` selects the rule that buries the kitty in
 //! the generated deals (default `enoch`); `GM_LAB_ORACLE=enoch|heuristic` the
 //! policy the `regret` oracle rolls the true deal out with; `GM_THREADS` the
@@ -264,6 +265,9 @@ struct WorldStats {
     kitty_trumps: Vec<f64>,
     kitty_points: Vec<f64>,
     exchanger_void_suits: Vec<f64>,
+    /// Kitty cards of a side suit the exchanger holds none of — "it buried the
+    /// whole suit", the case a void-aware belief must get right.
+    kitty_in_exchanger_voids: Vec<f64>,
 }
 
 fn declarer_of(play: &PlayPhase) -> Option<PlayerID> {
@@ -286,6 +290,7 @@ fn tally(world: &PlayPhase, observer: Option<PlayerID>, stats: &mut WorldStats) 
 
     let mut other_trumps = 0.0;
     let mut other_seats = 0.0;
+    let mut exchanger_holds = [true; 4];
     for player in world.propagated().players() {
         if Some(player.id) == observer {
             continue;
@@ -319,6 +324,7 @@ fn tally(world: &PlayPhase, observer: Option<PlayerID>, stats: &mut WorldStats) 
                     .filter(|suit| Some(**suit) != trump_suit && !suits_held[**suit as usize])
                     .count();
                 stats.exchanger_void_suits.push(voids as f64);
+                exchanger_holds = suits_held;
             }
             Place::Declarer => stats.declarer_trumps.push(trumps),
             Place::Other => {
@@ -337,16 +343,22 @@ fn tally(world: &PlayPhase, observer: Option<PlayerID>, stats: &mut WorldStats) 
         let kitty = world.visible_kitty().unwrap_or(&[]);
         let mut trumps = 0.0;
         let mut points = 0.0;
+        let mut in_voids = 0.0;
         for &card in kitty {
             stats.cards[card_class(trump, card)][place_index(Place::Kitty)] += 1.0;
             stats.slots[place_index(Place::Kitty)] += 1.0;
             if trump.effective_suit(card) == EffectiveSuit::Trump {
                 trumps += 1.0;
+            } else if let Card::Suited { suit, .. } = card {
+                if !exchanger_holds[suit as usize] {
+                    in_voids += 1.0;
+                }
             }
             points += card.points().unwrap_or(0) as f64;
         }
         stats.kitty_trumps.push(trumps);
         stats.kitty_points.push(points);
+        stats.kitty_in_exchanger_voids.push(in_voids);
     }
 }
 
@@ -414,6 +426,10 @@ fn print_stats(title: &str, stats: &WorldStats) {
     line("exchanger void side suits", &stats.exchanger_void_suits);
     line("kitty trumps", &stats.kitty_trumps);
     line("kitty points", &stats.kitty_points);
+    line(
+        "kitty cards in exchanger voids",
+        &stats.kitty_in_exchanger_voids,
+    );
 
     // Lift: how much more (or less) often a slot at this place holds a card of
     // this class than an average hidden slot does. 1.00 = no information.
@@ -741,13 +757,24 @@ fn run_regret(deals: usize, seed: u64, arm_a: &Arm, arm_b: &Arm, oracle_rollouts
         .map(|k| per_deal[k].0 / per_deal[k].1 as f64)
         .collect();
     let (lo, hi) = bootstrap_mean_ci(&deal_means, 4000, 0xB007);
+    // `GM_LAB_DUMP=<path>`: one line per deal (`deal,decisions,sum of A−B`), so
+    // the interval can be recomputed, or its coverage checked on sub-samples of
+    // an identical-arms run, without re-running anything.
+    if let Ok(path) = env::var("GM_LAB_DUMP") {
+        let rows: String = keys
+            .iter()
+            .map(|k| format!("{k},{},{:.6}\n", per_deal[k].1, per_deal[k].0))
+            .collect();
+        std::fs::write(&path, format!("deal,decisions,sum_a_minus_b\n{rows}"))
+            .unwrap_or_else(|e| panic!("cannot write {path}: {e}"));
+    }
     println!(
         "  decisions={total}  differed={differed} ({:.1}%)  elapsed={:.0}s",
         100.0 * differed as f64 / total.max(1) as f64,
         started.elapsed().as_secs_f64()
     );
     println!(
-        "  A − B true-deal value per DECISION: {:+.3} pts   deal-bootstrap95 [{:+.3}, {:+.3}]   ({} deals)",
+        "  A − B true-deal value per decision (mean of per-deal means): {:+.3} pts   deal-bootstrap95 [{:+.3}, {:+.3}]   ({} deals)",
         mean(&deal_means),
         lo,
         hi,

@@ -1182,7 +1182,16 @@ fn search_play_impl(
         // independent of the root policy. Reuse one world and one rollout-random
         // stream across all candidates (common random numbers) for a paired,
         // lower-variance comparison.
-        let world = match sample_world(p, me, &mut rng, config.enoch_features) {
+        // Every world gets its own stream, forked from the decision's, so the
+        // decision stream advances by exactly two draws per world — this fork
+        // and the rollout seed below — however many the sampler consumes. Two
+        // configurations that differ only in HOW a world is sampled then still
+        // share the rollout randomness (and, where the sampler starts from the
+        // same uniform draw, most of the world), which is what makes their
+        // comparison paired. Without the fork the first extra draw desynchronises
+        // everything after it.
+        let mut world_rng = StdRng::seed_from_u64(rng.gen::<u64>());
+        let world = match sample_world(p, me, &mut world_rng, config.enoch_features) {
             Some(w) => w,
             None => continue,
         };

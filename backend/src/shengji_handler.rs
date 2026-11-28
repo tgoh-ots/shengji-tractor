@@ -7,8 +7,8 @@ use slog::{debug, error, info, o, Logger};
 use tokio::sync::{mpsc, oneshot, Mutex, Semaphore};
 
 use shengji_core::bot::{
-    advice::suggest_play, apply_planned_bot_action, classify_next_bot_work, plan_next_bot_action,
-    BotPause, BotStep, NextBotWork,
+    advice::suggest_play, apply_planned_bot_action, classify_next_bot_work,
+    confirm_reset_for_absent_humans, plan_next_bot_action, BotPause, BotStep, NextBotWork,
 };
 use shengji_core::game_state::GameState;
 use shengji_core::interactive::{Action, InteractiveGame};
@@ -796,11 +796,12 @@ async fn handle_user_action<S: Storage<VersionedGame, E> + 'static, E: Send + 's
             // function for the snapshot -> spawn_blocking compute -> apply-under-
             // lock-with-recheck model.
             let op_logger = logger.clone();
+            let requests_reset = matches!(action, Action::ResetGame);
             execute_operation(
                 ws_id,
                 room_name,
                 backend_storage.clone(),
-                move |game, _, _| {
+                move |game, _, associated_websockets| {
                     // The per-room caps were only enforced when a socket JOINED.
                     // These lobby actions grow the same two lists without one, so
                     // a single connection could seat hundreds of bots; the deal
@@ -819,7 +820,21 @@ async fn handle_user_action<S: Storage<VersionedGame, E> + 'static, E: Send + 's
                         }
                         _ => {}
                     }
-                    let broadcasts = game.interact(action, caller, &op_logger)?;
+                    let mut broadcasts = game.interact(action, caller, &op_logger)?;
+                    if requests_reset {
+                        // A bot will not confirm a reset while another human is
+                        // seated — but a human who has left is still seated, and
+                        // only this layer knows who is actually connected.
+                        broadcasts.extend(confirm_reset_for_absent_humans(
+                            game,
+                            |id| {
+                                associated_websockets
+                                    .get(&id)
+                                    .is_some_and(|sockets| !sockets.is_empty())
+                            },
+                            &op_logger,
+                        )?);
+                    }
                     Ok(broadcasts
                         .into_iter()
                         .map(|(data, message)| GameMessage::Broadcast { data, message })

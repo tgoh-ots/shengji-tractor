@@ -61,6 +61,16 @@ impl GameState {
         }
     }
 
+    /// Whether this table holds anything its players would mind losing: a hand
+    /// under way, or the ranks carried over from a finished one. A lobby that
+    /// has never dealt a card has neither.
+    ///
+    /// The state between two hands is ALSO the initialize phase, so "is it a
+    /// lobby?" is the wrong question for deciding what may be thrown away.
+    pub fn has_progress(&self) -> bool {
+        !matches!(self, GameState::Initialize(_)) || self.propagated().num_games_finished > 0
+    }
+
     pub fn is_player(&self, id: PlayerID) -> bool {
         self.propagated().players.iter().any(|p| p.id == id)
     }
