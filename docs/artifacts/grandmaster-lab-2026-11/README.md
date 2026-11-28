@@ -20,6 +20,7 @@ sampler, the committed tool's output format):
 | `regret_w16_vs_prior.txt`, `regret_w48_vs_prior.txt` | the search vs the playbook's first choice with no search (`gm:w=0`) |
 | `regret_w16_vs_prior_oracle_heuristic.txt` | the same at 16 worlds, scored by the neutral oracle |
 | `regret_gate1_vs_gm_w16.txt`, `regret_gate2_vs_gm_w16.txt`, `regret_gate1_vs_gm_w48.txt` | evidence gate at 1 and 2 standard errors (`SHENGJI_GATE_SIGMAS`) vs the prior blend |
+| `regret_gate1_vs_gm_w16_big.txt`, `regret_gate1_vs_gm_w16_oracle_heuristic.txt` | the 1,500-deal confirmation, the same choices scored by each oracle |
 | `regret_ki2_vs_gm_w64.txt` | corrected kitty inference vs uniform at 64 worlds |
 
 **Earlier builds** (one shared random stream per decision, so two arms that

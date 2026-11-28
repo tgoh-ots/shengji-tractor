@@ -1,0 +1,11 @@
+REGRET deals=1500 seed=0x1220000 positions=10258 A=[gm:w=16,f=evidence-gate] B=[gm:w=16] oracle=Heuristicx24 kitty=Enoch threads=4
+  decisions=10258  differed=2314 (22.6%)  elapsed=2449s
+  A − B true-deal value per decision (mean of per-deal means): +0.095 pts   deal-bootstrap95 [-0.016, +0.205]   (1500 deals)
+  where they differ: mean +0.51 pts (sd 11.2);  A better 1061, B better 887, equal 366
+    leads              n=2564  differed=735  mean A−B +0.298
+    follows            n=7694  differed=1579 mean A−B +0.054
+    landlord team      n=5114  differed=1187 mean A−B +0.129
+    attackers          n=5144  differed=1127 mean A−B +0.101
+    early (≥17 cards)  n=3221  differed=858  mean A−B +0.125
+    middle (9–16)      n=3293  differed=893  mean A−B +0.233
+    late (≤8)          n=3744  differed=563  mean A−B +0.003

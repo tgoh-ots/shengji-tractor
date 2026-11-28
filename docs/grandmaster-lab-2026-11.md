@@ -2,12 +2,12 @@
 
 **Short answer.** Faster, yes: the search is 1.39× quicker with identical play
 (see [`audit-2026-11-27.md`](audit-2026-11-27.md)), and more search does buy
-better moves. Stronger per unit of search: nothing here is *established*.
+better moves. Stronger per unit of search: one small, consistent gain and one open question.
 Six ideas were measured at the level of individual decisions. Four are clean
-nulls. Two have small positive estimates that do not clear zero and are being
-re-run on more deals: a corrected belief about what the declarer buried, at 64
-worlds (+0.14), and a more cautious rule for overruling the playbook (+0.09).
-Nothing out-plays Grandmaster.
+nulls. A more cautious rule for overruling the playbook (the *evidence gate*) is
+worth about +0.1 points per decision in every run, at no cost. A corrected
+belief about what the declarer buried is PENDING_KI_SUMMARY Nothing here
+out-plays Grandmaster outright.
 
 The more useful result is about the search itself: it is far noisier than the
 repo's documents assume. Run twice on different sampled worlds, a 16-world
@@ -259,8 +259,8 @@ simulation cost mid-hand and most of it late, multiplied by the batch.
 | evidence gate (1 standard error) vs prior blend | +0.093 | [−0.06, +0.24] | 4,088 | 21.3% |
 | evidence gate (2 standard errors) vs prior blend | +0.041 | [−0.18, +0.27] | 4,088 | 37.3% |
 | evidence gate (1 standard error) vs prior blend, 48 worlds | +0.094 | [−0.12, +0.30] | 1,377 | 19.2% |
-| evidence gate (1 standard error), confirmation, playbook oracle | PENDING_GATEB | PENDING_GATEB_CI | PENDING_GATEB_N | PENDING_GATEB_DIFF |
-| the same choices, neutral oracle | PENDING_GATEH | PENDING_GATEH_CI | PENDING_GATEH_N | PENDING_GATEH_DIFF |
+| evidence gate (1 standard error), confirmation, playbook oracle | **+0.130** | [+0.02, +0.24] | 10,258 | 22.6% |
+| the same choices, neutral oracle | +0.095 | [−0.02, +0.21] | 10,258 | 22.6% |
 
 * **Rollout policy:** no evidence either way; the answer flips with the oracle,
   which is the instrument's limit, not a finding about the policy.
@@ -283,8 +283,15 @@ simulation cost mid-hand and most of it late, multiplied by the batch.
   zero; at two it is indistinguishable from the blend. A positive estimate is
   what the playbook oracle would produce for *any* rule that plays the playbook's
   move more often (it scored the 16-world search +0.13 over the playbook where
-  the neutral oracle scored it +0.33), so the confirmation is being run under
-  both oracles: PENDING_GATE_CONFIRM
+  the neutral oracle scored it +0.33), so the confirmation was run under both
+  oracles on the same 1,500 deals. The oracle that should flatter the gate gives
+  +0.13 and clears zero; the one that should penalise it gives +0.10 and just
+  does not. Four runs, two depths, two oracles, every estimate between +0.09 and
+  +0.13: this is the one change here with consistent evidence behind it — about
+  **a tenth of a point per decision, a third of what tripling the search buys,
+  for no extra work**. It is still a proxy measurement of a small effect, and it
+  changes Grandmaster's character (it overrules the playbook less often at low
+  depth), so it ships off. See the conclusions.
 
 ## What the review changed
 
@@ -334,6 +341,14 @@ and card conservation in every sampled world.
   the wait is acceptable, and against reading much into any single suggestion.
 * **Where the work goes at the root does not matter**: a wider candidate list
   and sequential halving are both clean nulls.
+* **How the root's answer is used does, a little.** The evidence gate is the one
+  candidate improvement to Grandmaster: about +0.1 per decision, consistent
+  across four runs and both oracles. It is off by default. Turning it on is a
+  product decision, not only a strength one — at low depth it makes Grandmaster
+  play the playbook's move more often, which narrows the "different style from
+  Enoch" the tier is advertised with. What would settle its strength is a
+  head-to-head match, which at this effect size needs on the order of a
+  thousand mirrored decks (hours of compute) to resolve.
 * **Belief accuracy is open, not closed.** It cannot matter at 16 worlds and may
   matter at 64. The confirmation run decides whether kitty inference is the
   first measured improvement to the search or a seventh null.
