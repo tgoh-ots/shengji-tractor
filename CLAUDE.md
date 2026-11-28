@@ -130,6 +130,23 @@ cargo run --release --example kitty_audit -- 300
 # at 1500 paired decks). The asymmetric counterpart to paired_eval's tier matchups.
 cargo run --release --example version_ab -- 1500 0x5EED
 
+# Fixed-WORK search speed (ms per rollout at 25/19/13/7 cards left). Time-boxed
+# benchmarks cannot see a speed change (a slower rollout just completes fewer
+# worlds); this one fixes the work so before/after times are directly comparable,
+# and is small enough to run under `valgrind --tool=callgrind`.
+#   cargo run --release --example search_bench -- [deals] [worlds] [gm|enoch|expert]
+cargo run --release --example search_bench -- 4 16 gm
+
+# Search-experiment lab: `calib` (is the sampler's belief about hidden hands
+# right?), `regret` (two search configs on the same positions; differing choices
+# scored on the TRUE deal — far more power than win-rate), `match` (paired
+# mirrored-deck head-to-head, multi-threaded). All at fixed work, so two arms can
+# share a process and machine load does not matter. Arms are `gm`/`enoch` plus
+# options, e.g. `gm:w=16,f=kitty-inference`. See docs/grandmaster-lab-2026-11.md.
+cargo run --release --example gm_lab -- calib 400 0xCA11B 6 kitty-inference
+cargo run --release --example gm_lab -- regret 300 0x11A0001 gm:w=16,f=kitty-inference gm:w=16
+cargo run --release --example gm_lab -- match 200 0x77 gm:w=16,f=kitty-inference gm:w=16
+
 # Decision-level quality metrics: scores BOTH scorer versions on COMMON states
 # (matched denominators) for dense per-decision rates — lost-trick waste, point-leak,
 # ruff pair-fragmentation. Far more statistical power than one-bit-per-hand win-rate
@@ -139,7 +156,9 @@ cargo run --release --example decision_metrics -- new 600 0x5EED
 
 All of the above share ONE driver — `core/src/bot/harness.rs` (`seeded_draw_phase`
 + the `Seat`/`PlayBrain` per-hand driver + the honesty boundary + the paired-AB
-stats). Add a new benchmark by configuring `Seat`s, NOT by re-copying the loop.
+stats) — except `gm_benchmark`, which still carries its own older copy of the
+deal/driver loop. Add a new benchmark by configuring `Seat`s, NOT by re-copying
+the loop.
 
 > ⚠️ The benchmarks are NOT byte-reproducible run-to-run (Rust `HashMap` iteration
 > order is per-process and leaks into tie-breaks). Compare CIs/distributions, never
@@ -285,10 +304,11 @@ A **five-tier, user-selectable strength ladder `Easy < Expert <= Enoch < Grandma
 
 Key files:
 - `heuristics.rs` — the shared evaluator: `score_lead`/`score_follow` + `EvalCtx`, with boss-card detection (`is_boss_card`/`boss_strength`) derived from public play history. The NEW boss-/partner-aware scorer is what all real tiers use (legacy scorer kept for A/B). Enoch's playbook lives in the `*_enoch` variants (`ranked_leads_enoch`, `ranked_follows_enoch`, `choose_kitty_enoch`, `bid_strength_enoch`).
-- `policy.rs` — per-tier `Knobs` (ε, temperature, search worlds/candidates/rollout-tricks) and the dispatch in `select_action`. Search config: budget **~2200ms** (`search_budget_ms()`, override with `SHENGJI_BOT_BUDGET_MS`), **144 worlds**, **12 rollout-tricks** for Expert/Enoch. Most decisions finish in tens of ms; the budget is the safety ceiling.
+- `policy.rs` — per-tier `Knobs` (ε, temperature, search worlds/candidates/rollout-tricks) and the dispatch in `select_action`. Search config: budget **~2200ms** (`search_budget_ms()`, override with `SHENGJI_BOT_BUDGET_MS`), **144 worlds**, **12 rollout-tricks** for Expert/Enoch. `honest_search_config` is the ONE place a tier becomes a search shape (the ✨ advisor goes through it too). **The budget is not a rarely-hit ceiling:** traced with `SHENGJI_SEARCH_TRACE=1`, well over half of a hand's decisions are TIME-bound (41 of 71 in one traced hand; a full-hand rollout costs ~6ms at 25 cards, so a 2.2s opening lead completes ~30 worlds) and only late decisions reach the world cap — so rollout speed is search depth. Profile with `core/examples/search_bench.rs` (fixed work), and note that running with `RUST_BACKTRACE=1` alone costs the search ~30% (every rejected candidate builds an `anyhow` error with a captured backtrace) — keep it unset on the server.
 - `search.rs` — the determinized search with the `Policy` enum (`Heuristic` / `Net` / `EnochHeuristic`) for the root prior and rollout policy.
 - `expert.rs` — the ONNX net inference + the `candidate_features` honest-feature encoding (the contract shared with training).
 - `determinize.rs` — samples plausible hidden hands consistent with the redacted view (`Knowledge`, void tracking). `sample_hidden_hands(.., full_memory, ..)`: Enoch passes `true` (perfect public memory — never re-deals a played card, full-hand voids); Easy/Expert pass `false`.
+- `inference.rs` + `determinize.rs::sample_hidden_hands_with_kitty_inference` — two EXPERIMENTAL, default-OFF ways of sampling better hidden worlds, selected per contestant by `EnochFeatures::PLAY_INFERENCE` / `KITTY_INFERENCE`: prefer worlds that explain how opponents have played (replaying the public history inside the world), and deal the kitty as what its holder would have buried rather than eight random cards. Both are honest (own redacted view + public bot tiers only). Both measurably fix the search's BELIEF and neither measurably improves its DECISIONS — read `docs/grandmaster-lab-2026-11.md` before spending time here.
 - `harness.rs` — the SHARED self-play benchmark engine: `seeded_draw_phase`, the `Seat`/`PlayBrain` per-hand driver (`play_one_hand`, honesty-correct `play_cards_for`), and the paired-on-mirrored-deck A/B + stats (`run_paired_ab`, Wilson/bootstrap CIs, MDE). Every `core/examples/` benchmark builds on this; `core/tests/baseline_gate.rs` gates on it.
 - `advice.rs` — the human-facing **"suggest a play" (✨)** advisor: `suggest_play(game, player)` returns the move the **Grandmaster** tier would make in that seat (via `policy::grandmaster_play`, the same search the bot runs), re-validated with `PlayPhase::can_play_cards`. It only ever calls `dump_state_for_player` — NEVER `dump_state` — so advice can't leak a hidden card. Reached over the wire by `UserMessage::RequestPlaySuggestion` → `GameMessage::PlaySuggestion { cards }` (single-subscriber reply, no game mutation). Three things to preserve if you touch it:
   1. **Budget**: capped at the BASE per-decision budget, NOT Grandmaster's 3× `GM_BUDGET_MULT` (~6.6s), because a human is watching a spinner. `SHENGJI_SUGGEST_BUDGET_MS` overrides it but is clamped to `MAX_SUGGEST_BUDGET_MS` (3.5s) so it can never outrun the client's 5s-silence "lost connection" watchdog. Unlike the other tiers a GM search USES its whole budget (full-hand rollouts over 400 worlds ⇒ ~2.2s/click, vs tens of ms for Enoch).
@@ -354,6 +374,10 @@ The project maintains type safety between Rust and TypeScript by:
 ### Notable game-flow details:
 - **"Done bidding" flow** (`core/src/game_state/draw_phase.rs` + `bot/mod.rs`): after a bot bids, the landlord is finalized only once ALL HUMANS confirm "done bidding" (a new bid re-opens the window and clears everyone's done flag). The standing bid winner is treated as implicitly done (so a human winner isn't frozen waiting for themselves); bots are always implicitly done. This replaced the old timed counter-bid grace.
 - **Kitty-points game-log line** (`core/src/message.rs`, `KittyScored`): logs the kitty's point value × multiplier and which team won the last trick / kept the kitty.
+- **Room lifetime** (`storage/src/hash_map_storage.rs`, `State::retain_without_subscribers`): a game IN PROGRESS outlives its last connected socket (so a refresh / phone lock / network blip in a one-human-plus-bots game can re-join it, and so the Fly `suspend` setting actually has rooms to preserve); it is reaped by `prune` after an hour unobserved, or sooner if more than `MAX_UNOBSERVED_STATES` (128) games are abandoned or the room cap is reached (`evict_oldest_unobserved`). An untouched LOBBY is still discarded the moment its last socket leaves.
+- **Bot seats are not joinable by name** (`GameState::register`): rejoin-by-name hands back an existing seat, so it refuses a name that belongs to a registered bot.
+- **Reset with bots** (`bot/mod.rs::bot_reset_confirmer`): a bot confirms a human's reset request only when no OTHER human is seated; otherwise the other human decides.
+- **Classifier ⇄ planner agreement** (`bot/mod.rs`): `expected_bot_responsibility` (cheap, under the lock) must predict the same seat/kind `next_bot_action` plans, or the handler drops the step. `core/src/bot/tests.rs::drive_bots_like_production` drives that real classify → plan → apply handshake; use it (not only `advance_bots`) when testing any new bot phase logic.
 - **Bot pacing** (`shengji_handler.rs`): bots pause briefly (`SHENGJI_BOT_ACTION_PAUSE_MS`) after a meaningful move, and longer (`SHENGJI_BOT_TRICK_PAUSE_MS`) before clearing a trick they won, so humans can follow along. Draws are bursted (no per-draw pause).
 
 ### Testing approach:

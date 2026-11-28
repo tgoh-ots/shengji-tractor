@@ -30,8 +30,15 @@ impl EnochFeatures {
     pub const STRUCTURAL_FAMILIES: Self = Self(1 << 12);
     pub const PROGRESSIVE_ADMISSION: Self = Self(1 << 13);
     pub const UNCERTAIN_THROWS: Self = Self(1 << 14);
+    /// Sample hidden worlds in which the kitty is what its holder would have
+    /// BURIED, instead of a uniformly random eight cards. See
+    /// [`crate::bot::determinize::sample_hidden_hands_with_kitty_inference`].
+    pub const KITTY_INFERENCE: Self = Self(1 << 15);
+    /// Prefer sampled worlds that explain how the other seats have played so
+    /// far. See [`crate::bot::inference`].
+    pub const PLAY_INFERENCE: Self = Self(1 << 16);
 
-    pub const ALL: Self = Self((1 << 15) - 1);
+    pub const ALL: Self = Self((1 << 17) - 1);
     /// Features that change the admissible hidden-world distribution. Search
     /// must route every one of these through the feature-aware determinizer;
     /// otherwise an apparently enabled ablation would silently sample the
@@ -102,7 +109,7 @@ impl EnochFeatures {
             .find_map(|(candidate, feature)| (*candidate == name).then_some(*feature))
     }
 
-    const DEFINITIONS: [(&'static str, Self); 15] = [
+    const DEFINITIONS: [(&'static str, Self); 17] = [
         ("bid-ownership", Self::BID_OWNERSHIP),
         ("compound-follow", Self::COMPOUND_FOLLOW),
         ("failed-throw-witness", Self::FAILED_THROW_WITNESS),
@@ -118,6 +125,8 @@ impl EnochFeatures {
         ("structural-families", Self::STRUCTURAL_FAMILIES),
         ("progressive-admission", Self::PROGRESSIVE_ADMISSION),
         ("uncertain-throws", Self::UNCERTAIN_THROWS),
+        ("kitty-inference", Self::KITTY_INFERENCE),
+        ("play-inference", Self::PLAY_INFERENCE),
     ];
 }
 

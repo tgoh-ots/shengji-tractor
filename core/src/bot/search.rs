@@ -65,12 +65,46 @@ use crate::bot::heuristics::{self, ScoredPlay};
 use crate::game_state::play_phase::PlayPhase;
 use crate::settings::GameMode;
 
+/// Draw one hidden world exactly as the search would for a contestant with
+/// these `features`. Public so evaluation tools can measure the search's BELIEF
+/// (where it thinks the hidden cards are) separately from its decisions.
+pub fn sample_world_for_features<R: Rng>(
+    p: &PlayPhase,
+    me: PlayerID,
+    rng: &mut R,
+    features: EnochFeatures,
+) -> Option<DeterminizedWorld> {
+    sample_world(p, me, rng, features)
+}
+
 fn sample_world<R: Rng>(
     p: &PlayPhase,
     me: PlayerID,
     rng: &mut R,
     features: EnochFeatures,
 ) -> Option<DeterminizedWorld> {
+    if features.contains(EnochFeatures::PLAY_INFERENCE) {
+        // Draw candidates with every OTHER enabled sampling feature, then keep
+        // the one that best explains the play so far.
+        let base = features.without(EnochFeatures::PLAY_INFERENCE);
+        return crate::bot::inference::sample_world_explaining_play(
+            p,
+            me,
+            rng,
+            crate::bot::inference::inference_config(),
+            |rng| sample_world(p, me, rng, base),
+        );
+    }
+    if features.contains(EnochFeatures::KITTY_INFERENCE) {
+        return crate::bot::determinize::sample_hidden_hands_with_kitty_inference(
+            p,
+            me,
+            rng,
+            features,
+            crate::bot::belief::loaded_proposal(),
+        )
+        .map(|(world, _)| world);
+    }
     if !features.intersects(EnochFeatures::HARD_EVIDENCE) {
         crate::bot::belief::sample_persistent_world(p, me, rng)
     } else {
@@ -1744,6 +1778,67 @@ pub fn search_play_perfect_info(
     }
 
     Some(candidates[best_idx].cards.clone())
+}
+
+/// EVALUATION TOOLING — not used by any bot tier.
+///
+/// Score each of `actions` for `me` by playing the TRUE deal `world` out to the
+/// last card `rollouts` times with `policy` for every seat, and return the mean
+/// final value of each (from `me`'s team's point of view). Every action sees the
+/// same rollout-random streams, so differences between them are paired.
+///
+/// `world` must be the real, unredacted position: this reads every hidden hand,
+/// exactly like the Omniscient tier. Its purpose is to measure decision
+/// QUALITY: when two honest search configurations pick different moves in the
+/// same position, the true-deal value of each move says which was better, with
+/// the deal itself held fixed — far lower variance than comparing whole-game
+/// win-rates. It lives here only because the rollout machinery is private.
+pub fn evaluate_actions_in_true_world(
+    world: &PlayPhase,
+    me: PlayerID,
+    actions: &[Vec<Card>],
+    rollouts: usize,
+    policy: Policy,
+    seed: u64,
+) -> Option<Vec<f64>> {
+    let candidates: Vec<ScoredPlay> = actions
+        .iter()
+        .map(|cards| ScoredPlay {
+            cards: cards.clone(),
+            score: 0.0,
+        })
+        .collect();
+    let mut rng = StdRng::seed_from_u64(seed);
+    let mut totals = vec![0.0f64; candidates.len()];
+    let mut completed = 0usize;
+    for _ in 0..rollouts.max(1) {
+        let rollout_seed = rng.gen::<u64>();
+        let Some(values) = evaluate_paired_candidates(
+            world,
+            me,
+            &candidates,
+            RolloutEvalConfig {
+                tricks: usize::MAX,
+                policy,
+                force_late_ruff_terminal: false,
+                enoch_features: EnochFeatures::empty(),
+                deadline: None,
+            },
+            rollout_seed,
+        ) else {
+            continue;
+        };
+        for (total, value) in totals.iter_mut().zip(values) {
+            *total += value;
+        }
+        completed += 1;
+    }
+    (completed > 0).then(|| {
+        totals
+            .into_iter()
+            .map(|total| total / completed as f64)
+            .collect()
+    })
 }
 
 /// Remove root throw attempts that the true world proves will fail.

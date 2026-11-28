@@ -517,6 +517,33 @@ impl PlayPhase {
         clone
     }
 
+    /// The position at the START of this hand's play, with `initial_hands` dealt
+    /// in: same table, trump, landlord, kitty and settings, but no trick played
+    /// yet. Used by the bots' play-based inference to replay the public history
+    /// inside a sampled world (see [`crate::bot::inference`]).
+    ///
+    /// Only meaningful when the landlord's team is the same at the start as it
+    /// is now (i.e. Tractor); callers must check the game mode.
+    pub(crate) fn rewound_to_start_of_play(
+        &self,
+        initial_hands: Hands,
+    ) -> Result<PlayPhase, Error> {
+        PlayPhase::new(
+            self.propagated.clone(),
+            self.num_decks,
+            self.game_mode.clone(),
+            initial_hands,
+            self.kitty.clone(),
+            self.trump,
+            self.landlord,
+            self.exchanger,
+            self.landlords_team.clone(),
+            self.removed_cards.clone(),
+            self.decks.clone(),
+            self.public_bids.clone(),
+        )
+    }
+
     pub fn propagated(&self) -> &PropagatedState {
         &self.propagated
     }

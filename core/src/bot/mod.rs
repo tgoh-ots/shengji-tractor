@@ -16,6 +16,7 @@ pub mod enoch;
 pub mod expert;
 pub mod harness;
 pub mod heuristics;
+pub mod inference;
 pub mod phase;
 pub mod policy;
 pub mod search;

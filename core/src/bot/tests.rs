@@ -5049,6 +5049,146 @@ fn test_hide_played_cards_does_not_blank_the_live_trick() {
     }
 }
 
+/// Kitty-aware sampling re-divides the exchanger's cards and the kitty; it must
+/// not break anything the base sampler guarantees. Every world it returns must
+/// still be a complete, card-conserving deal that leaves the observer's own hand
+/// alone and respects every void the exchanger has shown — and it must return a
+/// world whenever the base sampler does.
+#[test]
+fn test_kitty_inference_worlds_stay_consistent_with_everything_public() {
+    use crate::bot::determinize::{sample_hidden_hands, sample_hidden_hands_with_kitty_inference};
+    use crate::bot::enoch::EnochFeatures;
+    use crate::bot::harness::{play_one_hand_with_config_audited, HarnessConfig, PlayBrain, Seat};
+    use rand::rngs::StdRng;
+    use rand::SeedableRng;
+    use shengji_mechanics::types::EffectiveSuit;
+    use std::collections::HashMap;
+
+    let seat = Seat {
+        play: PlayBrain::EnochGreedy,
+        bid: BotDifficulty::Enoch,
+        kitty: BotDifficulty::Enoch,
+    };
+    let mut positions = Vec::new();
+    for deal in 0..6u64 {
+        let mut rng = StdRng::seed_from_u64(0x1C17_7000 + deal);
+        let mut decision = 0usize;
+        play_one_hand_with_config_audited(
+            &[seat; 4],
+            &HarnessConfig::default(),
+            &mut rng,
+            &mut |state, actor, _| {
+                if decision % 7 == 3 && actor != state.exchanger() {
+                    positions.push((state.clone(), actor));
+                }
+                decision += 1;
+            },
+        );
+    }
+    assert!(positions.len() > 40, "only {} positions", positions.len());
+
+    let every_card = |play: &crate::game_state::play_phase::PlayPhase| {
+        let mut all: HashMap<Card, usize> = HashMap::new();
+        for player in play.propagated().players() {
+            for (&card, &count) in play.hands().get(player.id).unwrap() {
+                *all.entry(card).or_default() += count;
+            }
+        }
+        for &card in play
+            .visible_kitty()
+            .expect("a sampled kitty is fully known")
+        {
+            *all.entry(card).or_default() += 1;
+        }
+        all
+    };
+
+    let mut rng = StdRng::seed_from_u64(0xC0DE);
+    let (mut worlds, mut modelled, mut kitty_trumps) = (0usize, 0usize, 0usize);
+    for (truth, observer) in &positions {
+        let GameState::Play(view) = GameState::Play(truth.clone()).for_player(*observer) else {
+            unreachable!()
+        };
+        let exchanger = truth.exchanger();
+        let trump = truth.trump();
+        for _ in 0..4 {
+            let base = sample_hidden_hands(&view, *observer, &mut rng);
+            let sampled = sample_hidden_hands_with_kitty_inference(
+                &view,
+                *observer,
+                &mut rng,
+                EnochFeatures::KITTY_INFERENCE,
+                None,
+            );
+            assert_eq!(
+                base.is_some(),
+                sampled.is_some(),
+                "kitty inference must return a world exactly when the base sampler can"
+            );
+            let Some((world, applied)) = sampled else {
+                continue;
+            };
+            worlds += 1;
+            modelled += usize::from(applied);
+
+            // Same cards overall, same hand sizes, observer's hand untouched.
+            assert_eq!(every_card(&world.play), every_card(truth));
+            for player in truth.propagated().players() {
+                assert_eq!(
+                    world
+                        .play
+                        .hands()
+                        .get(player.id)
+                        .unwrap()
+                        .values()
+                        .sum::<usize>(),
+                    truth
+                        .hands()
+                        .get(player.id)
+                        .unwrap()
+                        .values()
+                        .sum::<usize>(),
+                );
+            }
+            assert_eq!(
+                world.play.hands().get(*observer).unwrap(),
+                truth.hands().get(*observer).unwrap()
+            );
+            // The exchanger holds nothing in a suit it has shown out of.
+            let voids: &[EffectiveSuit] = view
+                .voids_this_hand()
+                .get(&exchanger)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            for card in world.play.hands().get(exchanger).unwrap().keys() {
+                assert!(
+                    !voids.contains(&trump.effective_suit(*card)),
+                    "the exchanger was dealt {card:?}, a suit it has shown out of"
+                );
+            }
+            kitty_trumps += world
+                .play
+                .visible_kitty()
+                .unwrap()
+                .iter()
+                .filter(|card| trump.effective_suit(**card) == EffectiveSuit::Trump)
+                .count();
+        }
+    }
+    assert!(worlds > 150, "only {worlds} worlds sampled");
+    // The point of the feature: the model applies to most worlds, and the kitty
+    // it produces is (almost) never holding trump — a uniform kitty of eight
+    // cards would hold about 2.7 each.
+    assert!(
+        modelled * 10 >= worlds * 8,
+        "the burial model applied to only {modelled} of {worlds} worlds"
+    );
+    assert!(
+        (kitty_trumps as f64) < 0.3 * worlds as f64,
+        "{kitty_trumps} trumps across {worlds} sampled kitties"
+    );
+}
+
 /// Drive the bots the way the PRODUCTION handler does
 /// (`backend::shengji_handler::drive_bots_non_blocking`): cheaply classify the
 /// next work, burst the un-paced steps, and for a paceable step PLAN it from a

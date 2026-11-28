@@ -471,7 +471,7 @@ fn relative_class(
     location: HiddenCardLocation,
 ) -> Option<usize> {
     match location {
-        HiddenCardLocation::Kitty => Some(3),
+        HiddenCardLocation::Kitty | HiddenCardLocation::TrumpFreeKitty => Some(3),
         HiddenCardLocation::Removed | HiddenCardLocation::PublicPlayed => None,
         HiddenCardLocation::Player(player) => {
             let seats: Vec<PlayerID> = context

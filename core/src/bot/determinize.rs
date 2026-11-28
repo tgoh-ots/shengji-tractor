@@ -431,6 +431,10 @@ impl Knowledge {
 pub enum HiddenCardLocation {
     Player(PlayerID),
     Kitty,
+    /// A kitty position that is assumed NOT to hold a trump (see
+    /// [`EnochFeatures::KITTY_INFERENCE`]): nobody who picks up the kitty buries
+    /// trump back into it.
+    TrumpFreeKitty,
     Removed,
     PublicPlayed,
 }
@@ -500,6 +504,7 @@ fn location_accepts(
             .get(&pid)
             .map(|suits| suits.contains(&trump.effective_suit(card)))
             .unwrap_or(false),
+        HiddenCardLocation::TrumpFreeKitty => trump.effective_suit(card) != EffectiveSuit::Trump,
         HiddenCardLocation::Kitty
         | HiddenCardLocation::Removed
         | HiddenCardLocation::PublicPlayed => true,
@@ -1300,12 +1305,298 @@ pub fn sample_hidden_hands_with_features_and_proposal<R: Rng>(
     sample_hidden_hands_with_proposal_and_features(view, me, rng, proposal, features)
 }
 
+/// How many freshly sampled worlds [`sample_hidden_hands_with_kitty_inference`]
+/// will try to reconcile with the burial model before giving up and returning a
+/// plain constraint-consistent world.
+const KITTY_INFERENCE_ATTEMPTS: usize = 6;
+
+/// The cards the seat that handled the kitty would have buried out of `pool`
+/// (its 25 dealt cards plus the 8 it picked up).
+///
+/// Which policy to use is PUBLIC knowledge: a bot seat's tier is shown to every
+/// player, and each tier buries with a fixed, deterministic rule. A human is
+/// modelled with the Enoch rule, which was transcribed from a strong human
+/// player's kitty discipline (keep every trump and ace, void a short side suit,
+/// bury points only in proportion to the hand's strength).
+fn modelled_burial(view: &PlayPhase, exchanger: PlayerID, pool: &[Card]) -> Vec<Card> {
+    use crate::bot::{heuristics, BotDifficulty};
+    let kitty_size = view.kitty_size();
+    match view.propagated().is_bot(exchanger) {
+        Some(BotDifficulty::Easy | BotDifficulty::Expert) => {
+            heuristics::choose_kitty(pool, view.trump(), kitty_size)
+        }
+        Some(BotDifficulty::Enoch | BotDifficulty::Grandmaster | BotDifficulty::Omniscient)
+        | None => heuristics::choose_kitty_enoch(pool, view.trump(), kitty_size),
+    }
+}
+
+/// How the burial rule is conditioned on the cards the exchanger has already
+/// been seen to play (cards it demonstrably KEPT).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BurialConditioning {
+    /// Apply the rule to the exchanger's whole original holding — unplayed
+    /// cards, kitty AND the cards it has played — and accept the sample only if
+    /// the rule buries none of the played cards. Exact, but as the hand goes on
+    /// fewer and fewer uniformly drawn holdings survive that test.
+    Exact,
+    /// Apply the rule only to the cards whose location is still unknown
+    /// (unplayed cards + kitty). Always produces a split, and still keeps what
+    /// matters most — no trumps or aces in the kitty, low side cards buried —
+    /// but it sees the played cards' suits as shorter than they were. Used when
+    /// `Exact` has rejected every sample.
+    UnplayedOnly,
+}
+
+/// Why a sampled world could not be reconciled with the burial model.
+enum KittyResplit {
+    /// The position gives the model nothing to say (the observer buried the
+    /// kitty itself, part of it is public, or play history is unavailable).
+    /// Retrying cannot help.
+    NotApplicable,
+    /// THIS sampled world contradicts the model — the model would have buried a
+    /// card the exchanger has since been seen to play, or would have kept a card
+    /// of a suit the exchanger has shown out of. Another sample may fit.
+    Contradicted,
+    Resplit(Box<PlayPhase>),
+}
+
+/// Re-divide one sampled world's `exchanger hand ∪ kitty` the way the exchanger
+/// would actually have divided it.
+///
+/// The base sampler deals the hidden cards uniformly, so it treats the kitty as
+/// eight random cards and the exchanger as an average hand. Neither is true:
+/// the exchanger picked the kitty up, kept what it wanted and buried the rest.
+/// At the opening lead that makes a large difference to exactly the facts a
+/// search needs — over 600 dealt hands the exchanger really held 11.6 trumps
+/// (the uniform belief: 8.3), the kitty really held none (belief: 2.7), and the
+/// exchanger had already voided a side suit in 77% of deals (belief: ~0%).
+///
+/// The honest posterior is "a uniformly random 33-card holding, split by the
+/// burial rule, consistent with everything seen since". This draws from it by
+/// taking the uniform sample's 33 cards and re-applying the rule, rejecting
+/// samples the subsequent play has ruled out.
+fn resplit_exchanger_and_kitty(
+    view: &PlayPhase,
+    me: PlayerID,
+    world: &PlayPhase,
+    knowledge: &Knowledge,
+    conditioning: BurialConditioning,
+) -> KittyResplit {
+    let exchanger = view.exchanger();
+    let (kitty_template, _) = view.piles_for_determinization();
+    if exchanger == me
+        || kitty_template.is_empty()
+        || kitty_template.iter().any(|card| *card != Card::Unknown)
+        || !view.public_history_complete()
+    {
+        return KittyResplit::NotApplicable;
+    }
+
+    // Everything the exchanger has been seen to play came out of the hand it
+    // KEPT, so it constrains what could have been buried.
+    let mut played: Vec<Card> = Vec::new();
+    for entry in view
+        .public_play_history()
+        .iter()
+        .flatten()
+        .chain(view.trick().played_cards())
+        .filter(|entry| entry.id == exchanger)
+    {
+        if entry.cards.contains(&Card::Unknown) {
+            return KittyResplit::NotApplicable;
+        }
+        played.extend(entry.cards.iter().copied());
+    }
+
+    let Ok(sampled_hand) = world.hands().get(exchanger) else {
+        return KittyResplit::NotApplicable;
+    };
+    let (sampled_kitty, sampled_removed) = world.piles_for_determinization();
+    let mut available: HashMap<Card, usize> = sampled_hand.clone();
+    for &card in sampled_kitty {
+        *available.entry(card).or_default() += 1;
+    }
+    let mut pool: Vec<Card> = Card::cards(available.iter()).copied().collect();
+    if conditioning == BurialConditioning::Exact {
+        pool.extend(played.iter().copied());
+    }
+    // The burial rule breaks ties by position, so hand it a canonical order
+    // rather than a hash-map iteration order.
+    pool.sort_by_key(|card| card.as_char());
+
+    let buried = modelled_burial(view, exchanger, &pool);
+    if buried.len() != kitty_template.len() {
+        return KittyResplit::Contradicted;
+    }
+    for &card in &buried {
+        match available.get_mut(&card) {
+            Some(count) if *count > 0 => *count -= 1,
+            // Only reachable through a card the exchanger has PLAYED: the rule
+            // would have buried it, yet it was demonstrably kept.
+            _ => return KittyResplit::Contradicted,
+        }
+    }
+    available.retain(|_, count| *count > 0);
+
+    // What is left is the exchanger's hand. It must still respect everything
+    // public: no card of a suit it has shown out of, and every card a failed
+    // throw exposed.
+    if available.keys().any(|&card| {
+        !location_accepts(
+            HiddenCardLocation::Player(exchanger),
+            card,
+            knowledge.trump,
+            &knowledge.voids,
+        )
+    }) {
+        return KittyResplit::Contradicted;
+    }
+    if knowledge
+        .known_holding
+        .get(&exchanger)
+        .is_some_and(|required| {
+            required
+                .iter()
+                .any(|(card, count)| available.get(card).copied().unwrap_or(0) < *count)
+        })
+    {
+        return KittyResplit::Contradicted;
+    }
+
+    let mut hands = Hands::new(view.propagated().players().iter().map(|p| p.id));
+    hands.set_trump(knowledge.trump);
+    for player in view.propagated().players() {
+        let cards: Vec<Card> = if player.id == exchanger {
+            Card::cards(available.iter()).copied().collect()
+        } else {
+            match world.hands().get(player.id) {
+                Ok(hand) => Card::cards(hand.iter()).copied().collect(),
+                Err(_) => return KittyResplit::NotApplicable,
+            }
+        };
+        if hands.add(player.id, cards).is_err() {
+            return KittyResplit::NotApplicable;
+        }
+    }
+    KittyResplit::Resplit(Box::new(view.clone_with_determinized_cards(
+        hands,
+        buried,
+        sampled_removed.to_vec(),
+    )))
+}
+
+/// Sample a hidden world whose kitty is what its holder would have buried (the
+/// [`EnochFeatures::KITTY_INFERENCE`] hypothesis). See
+/// [`resplit_exchanger_and_kitty`] for the model and the measurements behind it.
+///
+/// Returns the world and whether the burial model was applied to it. When no
+/// sampled world fits the model within [`KITTY_INFERENCE_ATTEMPTS`] tries — or
+/// the model has nothing to say about this position — the result is an ordinary
+/// constraint-consistent sample, so this can never return fewer worlds than the
+/// base sampler does.
+///
+/// HONEST: it reads `view` (the observer's own redacted state) and the public
+/// tier of the exchanging seat, and nothing else.
+pub fn sample_hidden_hands_with_kitty_inference<R: Rng>(
+    view: &PlayPhase,
+    me: PlayerID,
+    rng: &mut R,
+    features: EnochFeatures,
+    proposal: Option<&dyn HiddenAssignmentProposal>,
+) -> Option<(DeterminizedWorld, bool)> {
+    let base_features = features.without(EnochFeatures::KITTY_INFERENCE);
+    let knowledge = Knowledge::from_play_view_with_features(view, me, base_features);
+    let accept = |play: PlayPhase| {
+        history_constraints_satisfied(view, &play, base_features)
+            .then_some((DeterminizedWorld { play }, true))
+    };
+
+    // 1. EXACT. The exchanger's original 33 cards were a uniform draw, so a
+    //    uniform sample of its still-hidden cards, split by the rule and kept
+    //    only when that split is consistent with the cards it has since played,
+    //    is a draw from the true posterior.
+    let mut uniform_fallback: Option<DeterminizedWorld> = None;
+    for _ in 0..KITTY_INFERENCE_ATTEMPTS {
+        let Some(world) = sample_hidden_hands_inner(view, me, rng, proposal, base_features, false)
+        else {
+            // An unsatisfiable base sample: let the caller's own retry loop decide.
+            return uniform_fallback.map(|world| (world, false));
+        };
+        match resplit_exchanger_and_kitty(
+            view,
+            me,
+            &world.play,
+            &knowledge,
+            BurialConditioning::Exact,
+        ) {
+            KittyResplit::Resplit(play) => {
+                if let Some(accepted) = accept(*play) {
+                    return Some(accepted);
+                }
+            }
+            KittyResplit::NotApplicable => return Some((world, false)),
+            KittyResplit::Contradicted => {}
+        }
+        uniform_fallback.get_or_insert(world);
+    }
+
+    // 2. APPROXIMATE. Deep into a hand almost no uniform sample survives step 1:
+    //    the exchanger has played many cards, and a uniform draw of the rest
+    //    usually gives it so many trumps that the rule would have had to bury
+    //    cards it is known to have kept. Those rejections are information — its
+    //    remaining cards are trump-poorer than a uniform draw — so falling back
+    //    to a uniform world would discard exactly what was just learned. Draw
+    //    instead from worlds whose kitty is trump-free (the one fact every
+    //    burial shares), which moves the belief most of the way, and re-split
+    //    those; first exactly, then by the rule applied to the unplayed cards.
+    let mut constrained: Vec<DeterminizedWorld> = Vec::new();
+    for _ in 0..KITTY_INFERENCE_ATTEMPTS {
+        match sample_hidden_hands_inner(view, me, rng, proposal, base_features, true) {
+            Some(world) => constrained.push(world),
+            // "No trumps in the kitty" is unsatisfiable here (or simply wrong, if
+            // a trump really was buried): stop asking for it.
+            None => break,
+        }
+    }
+    for conditioning in [BurialConditioning::Exact, BurialConditioning::UnplayedOnly] {
+        for world in &constrained {
+            if let KittyResplit::Resplit(play) =
+                resplit_exchanger_and_kitty(view, me, &world.play, &knowledge, conditioning)
+            {
+                if let Some(accepted) = accept(*play) {
+                    return Some(accepted);
+                }
+            }
+        }
+    }
+    // 3. Nothing fit: an ordinary constraint-consistent world, so this never
+    //    returns fewer worlds than the base sampler would.
+    constrained
+        .into_iter()
+        .next()
+        .or(uniform_fallback)
+        .map(|world| (world, false))
+}
+
 fn sample_hidden_hands_with_proposal_and_features<R: Rng>(
     view: &PlayPhase,
     me: PlayerID,
     rng: &mut R,
     proposal: Option<&dyn HiddenAssignmentProposal>,
     features: EnochFeatures,
+) -> Option<DeterminizedWorld> {
+    sample_hidden_hands_inner(view, me, rng, proposal, features, false)
+}
+
+/// The base constrained sampler. With `trump_free_kitty`, hidden kitty positions
+/// only accept non-trump cards.
+fn sample_hidden_hands_inner<R: Rng>(
+    view: &PlayPhase,
+    me: PlayerID,
+    rng: &mut R,
+    proposal: Option<&dyn HiddenAssignmentProposal>,
+    features: EnochFeatures,
+    trump_free_kitty: bool,
 ) -> Option<DeterminizedWorld> {
     let knowledge = Knowledge::from_play_view_with_features(view, me, features);
     let configured_cards = view.configured_cards_for_determinization()?;
@@ -1361,7 +1652,11 @@ fn sample_hidden_hands_with_proposal_and_features<R: Rng>(
         slots.extend(std::iter::repeat_n(HiddenCardLocation::Player(pid), count));
     }
     slots.extend(std::iter::repeat_n(
-        HiddenCardLocation::Kitty,
+        if trump_free_kitty {
+            HiddenCardLocation::TrumpFreeKitty
+        } else {
+            HiddenCardLocation::Kitty
+        },
         kitty_template
             .iter()
             .filter(|&&c| c == Card::Unknown)
@@ -1403,7 +1698,8 @@ fn sample_hidden_hands_with_proposal_and_features<R: Rng>(
     // Most early-hand worlds have no established voids: a shuffled pool zipped
     // to fixed slots is already an exact uniform assignment and avoids cubic
     // augmenting-path work. With voids, try exact conditional rejection first.
-    let mut exact_uniform = knowledge.voids.is_empty();
+    // (A trump-free kitty is itself a constraint, so it also needs the matcher.)
+    let mut exact_uniform = knowledge.voids.is_empty() && !trump_free_kitty;
     let mut slot_to_card = if exact_uniform {
         (0..pool.len()).map(Some).collect::<Vec<_>>()
     } else {
@@ -1467,7 +1763,9 @@ fn sample_hidden_hands_with_proposal_and_features<R: Rng>(
         let card = pool[card_idx?];
         match location {
             HiddenCardLocation::Player(pid) => assignment.get_mut(&pid)?.push(card),
-            HiddenCardLocation::Kitty => sampled_kitty.push(card),
+            HiddenCardLocation::Kitty | HiddenCardLocation::TrumpFreeKitty => {
+                sampled_kitty.push(card)
+            }
             HiddenCardLocation::Removed => sampled_removed.push(card),
             HiddenCardLocation::PublicPlayed => sampled_public_played.push(card),
         }
