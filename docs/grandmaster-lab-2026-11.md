@@ -204,12 +204,18 @@ simulation cost mid-hand and most of it late, multiplied by the batch.
 | playbook rollouts vs neutral rollouts, playbook oracle | +0.074 | [−0.25, +0.40] | 2,036 | 46.2% |
 | the same choices, neutral oracle | −0.281 | [−0.63, +0.06] | 2,036 | 46.2% |
 | 12 root candidates vs 8 (1.5× the work) | +0.022 | [−0.09, +0.14] | 2,032 | 5.5% |
-| sequential halving vs flat allocation, equal work | PENDING_SH | PENDING_SH_CI | PENDING_SH_N | PENDING_SH_DIFF |
+| sequential halving vs flat allocation, equal work | +0.019 | [−0.07, +0.10] | 13,655 | 20.9% |
 
 * **Rollout policy:** no evidence either way; the answer flips with the oracle,
   which is the instrument's limit, not a finding about the policy.
 * **A wider root does nothing.** Candidates nine to twelve almost never win.
-* **Sequential halving** (`EnochFeatures::SEQUENTIAL_HALVING`): PENDING_SH_BODY
+* **Sequential halving** (`EnochFeatures::SEQUENTIAL_HALVING`) spends the same
+  rollouts on a shrinking field — all eight candidates for six worlds, the best
+  four for ten more, the best two for twenty more — so the finalists are compared
+  over 36 worlds instead of 16. Both arms see identical worlds until the first
+  elimination, so this comparison was paired from the start, and it is the
+  tightest null here: at most a third of what tripling the worlds buys. Putting
+  the work where the contest is does not substitute for more work.
 
 ## What the review changed
 

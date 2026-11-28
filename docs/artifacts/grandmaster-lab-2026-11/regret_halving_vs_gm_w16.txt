@@ -1,0 +1,11 @@
+REGRET deals=2000 seed=0x11c0000 positions=13655 A=[gm:w=16,f=sequential-halving] B=[gm:w=16] oracle=EnochHeuristicx24 kitty=Enoch threads=4
+  decisions=13655  differed=2858 (20.9%)  elapsed=3365s
+  A − B true-deal value per DECISION: +0.019 pts   deal-bootstrap95 [-0.065, +0.103]   (2000 deals)
+  where they differ: mean +0.11 pts (sd 10.7);  A better 1272, B better 1234, equal 352
+    leads              n=3405  differed=1125 mean A−B -0.077
+    follows            n=10250 differed=1733 mean A−B +0.055
+    landlord team      n=6843  differed=1531 mean A−B +0.041
+    attackers          n=6812  differed=1327 mean A−B +0.003
+    early (≥17 cards)  n=4243  differed=1160 mean A−B +0.074
+    middle (9–16)      n=4356  differed=1045 mean A−B +0.053
+    late (≤8)          n=5056  differed=653  mean A−B -0.048

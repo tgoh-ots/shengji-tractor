@@ -658,6 +658,69 @@ fn q_blend_weight() -> f64 {
     })
 }
 
+/// How many standard errors of the paired difference a candidate must beat the
+/// playbook's first choice by under [`EnochFeatures::EVIDENCE_GATE`] (env
+/// `SHENGJI_GATE_SIGMAS`, default 1.0; read once).
+fn evidence_gate_sigmas() -> f64 {
+    static SIGMAS: OnceLock<f64> = OnceLock::new();
+    *SIGMAS.get_or_init(|| {
+        std::env::var("SHENGJI_GATE_SIGMAS")
+            .ok()
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|value| value.is_finite())
+            .map(|value| value.clamp(0.0, 10.0))
+            .unwrap_or(1.0)
+    })
+}
+
+/// The final choice under [`EnochFeatures::EVIDENCE_GATE`]: candidate 0 — the
+/// playbook's first choice — unless some other candidate's rollouts beat it, on
+/// the SAME worlds, by more than `sigmas` standard errors of the paired
+/// difference; then the best such candidate.
+///
+/// The search is noisy: two runs on different sampled worlds disagree on almost
+/// half of all moves at 16 worlds. A fixed blend of the prior into the averages
+/// treats a one-point lead over 16 worlds like a one-point lead over 400. This
+/// asks for evidence in proportion to the noise actually observed, so the search
+/// overrules the playbook freely with many worlds and rarely with few.
+///
+/// `samples[i][w]` must be candidate `i`'s value in world `w`; candidates whose
+/// sample count differs from candidate 0's are not comparable and are skipped.
+fn evidence_gated_choice(samples: &[Vec<f64>], sigmas: f64) -> usize {
+    let Some(base) = samples.first() else {
+        return 0;
+    };
+    let worlds = base.len();
+    if worlds < 2 {
+        return 0;
+    }
+    let mut best = 0;
+    let mut best_gain = 0.0;
+    for (index, candidate) in samples.iter().enumerate().skip(1) {
+        if candidate.len() != worlds {
+            continue;
+        }
+        let gain = candidate
+            .iter()
+            .zip(base)
+            .map(|(value, reference)| value - reference)
+            .sum::<f64>()
+            / worlds as f64;
+        let variance = candidate
+            .iter()
+            .zip(base)
+            .map(|(value, reference)| (value - reference - gain).powi(2))
+            .sum::<f64>()
+            / (worlds - 1) as f64;
+        let standard_error = (variance / worlds as f64).sqrt();
+        if gain > sigmas * standard_error && gain > best_gain {
+            best = index;
+            best_gain = gain;
+        }
+    }
+    best
+}
+
 /// Whether the determinized search uses PUCT/UCB simulation allocation instead of
 /// flat per-world averaging (env `SHENGJI_SEARCH_PUCT`, non-empty & != "0"; default
 /// OFF). Read ONCE and cached, so the flat path pays nothing when it's off.
@@ -1144,9 +1207,14 @@ fn search_play_impl(
     let mut totals = vec![0.0f64; candidates.len()];
     let mut counts = vec![0u32; candidates.len()];
     let risk = risk_config();
-    let mut samples = risk
-        .enabled()
-        .then(|| vec![Vec::<f64>::new(); candidates.len()]);
+    // The evidence gate needs every candidate's value in every world; it does
+    // not combine with schemes that give candidates different worlds.
+    let evidence_gate = config.enoch_features.contains(EnochFeatures::EVIDENCE_GATE)
+        && !config.enoch_features.intersects(
+            EnochFeatures::SEQUENTIAL_HALVING.union(EnochFeatures::PROGRESSIVE_ADMISSION),
+        );
+    let mut samples =
+        (risk.enabled() || evidence_gate).then(|| vec![Vec::<f64>::new(); candidates.len()]);
 
     let start = Instant::now();
     let mut worlds_attempted = 0usize;
@@ -1348,19 +1416,24 @@ fn search_play_impl(
             }
         })
         .collect();
-    let estimates = if let Some(samples) = &samples {
-        samples
+    let estimates = match &samples {
+        Some(samples) if risk.enabled() => samples
             .iter()
             .map(|candidate_samples| risk_adjusted_value(candidate_samples, risk))
-            .collect::<Vec<_>>()
-    } else {
+            .collect::<Vec<_>>(),
         // Preserve the established summation path exactly at neutral defaults.
-        avgs.clone()
+        _ => avgs.clone(),
     };
 
     // Pick the best candidate. Candidates are heuristic-sorted, so the earliest
     // index wins ties.
-    let best_idx = if config.policy == Policy::EnochHeuristic && !terminal_level_root {
+    let gated_samples = samples.as_ref().filter(|_| evidence_gate);
+    let best_idx = if let (Some(samples), true) = (
+        gated_samples,
+        config.policy == Policy::EnochHeuristic && !terminal_level_root,
+    ) {
+        evidence_gated_choice(samples, evidence_gate_sigmas())
+    } else if config.policy == Policy::EnochHeuristic && !terminal_level_root {
         // Enoch: the static leaf evaluator ([`evaluate_position`]) is playbook-
         // BLIND (points + generic control only), so on its own the search can
         // silently override the Enoch playbook among near-equal candidates — e.g.
@@ -2636,9 +2709,9 @@ mod tests {
 
     use super::{
         adaptive_fraction_from_signals, canonicalize_ranked_candidates, evaluate_candidate,
-        explicit_terminal_level_domain, force_late_ruff_terminal, halving_rounds,
-        late_ruff_shape_candidate_with_flags, max_public_hand_size, normalized_entropy,
-        oriented_level_utility, progressive_active_count, ranked_candidates,
+        evidence_gated_choice, explicit_terminal_level_domain, force_late_ruff_terminal,
+        halving_rounds, late_ruff_shape_candidate_with_flags, max_public_hand_size,
+        normalized_entropy, oriented_level_utility, progressive_active_count, ranked_candidates,
         ranked_candidates_perfect_information, remove_known_failed_throws, risk_adjusted_value,
         root_candidate_family, root_candidate_limit, search_play, search_play_strict,
         search_play_strict_with_report, select_root_candidates, standard_refinement_domain,
@@ -3301,6 +3374,34 @@ mod tests {
             .per_candidate_evaluations
             .iter()
             .all(|count| *count > 0));
+    }
+
+    #[test]
+    fn evidence_gate_keeps_the_first_choice_without_paired_evidence() {
+        // Candidate 1 averages higher, but only through one lucky world: the
+        // paired difference is nowhere near one standard error.
+        let noisy = vec![vec![0.0, 0.0, 0.0, 0.0], vec![-1.0, -1.0, -1.0, 9.0]];
+        assert_eq!(evidence_gated_choice(&noisy, 1.0), 0);
+        // With no bar at all, the higher average wins.
+        assert_eq!(evidence_gated_choice(&noisy, 0.0), 1);
+
+        // Candidate 2 is better in every world by a steady margin; candidate 1
+        // by a smaller steady margin. The larger established gain is chosen.
+        let steady = vec![
+            vec![10.0, -5.0, 3.0, 0.0],
+            vec![11.0, -4.0, 4.0, 1.5],
+            vec![12.0, -3.5, 5.0, 2.0],
+        ];
+        assert_eq!(evidence_gated_choice(&steady, 2.0), 2);
+
+        // Nothing to compare against: the first choice stands.
+        assert_eq!(evidence_gated_choice(&[vec![1.0], vec![5.0]], 1.0), 0);
+        assert_eq!(evidence_gated_choice(&[], 1.0), 0);
+        // A candidate sampled on different worlds is not comparable.
+        assert_eq!(
+            evidence_gated_choice(&[vec![0.0, 0.0, 0.0], vec![5.0, 5.0]], 1.0),
+            0
+        );
     }
 
     #[test]

@@ -42,8 +42,13 @@ impl EnochFeatures {
     /// those — instead of every candidate on every world. Same total work. See
     /// `search::halving_rounds`.
     pub const SEQUENTIAL_HALVING: Self = Self(1 << 17);
+    /// Leave the playbook's first choice only when the rollouts show, world for
+    /// world, that another candidate is better by more than a set number of
+    /// standard errors — instead of blending a fixed share of the prior into
+    /// whatever the averages say. See `search::evidence_gated_choice`.
+    pub const EVIDENCE_GATE: Self = Self(1 << 18);
 
-    pub const ALL: Self = Self((1 << 18) - 1);
+    pub const ALL: Self = Self((1 << 19) - 1);
     /// Features that change the admissible hidden-world distribution. Search
     /// must route every one of these through the feature-aware determinizer;
     /// otherwise an apparently enabled ablation would silently sample the
@@ -114,7 +119,7 @@ impl EnochFeatures {
             .find_map(|(candidate, feature)| (*candidate == name).then_some(*feature))
     }
 
-    const DEFINITIONS: [(&'static str, Self); 18] = [
+    const DEFINITIONS: [(&'static str, Self); 19] = [
         ("bid-ownership", Self::BID_OWNERSHIP),
         ("compound-follow", Self::COMPOUND_FOLLOW),
         ("failed-throw-witness", Self::FAILED_THROW_WITNESS),
@@ -133,6 +138,7 @@ impl EnochFeatures {
         ("kitty-inference", Self::KITTY_INFERENCE),
         ("play-inference", Self::PLAY_INFERENCE),
         ("sequential-halving", Self::SEQUENTIAL_HALVING),
+        ("evidence-gate", Self::EVIDENCE_GATE),
     ];
 }
 
