@@ -1,0 +1,11 @@
+REGRET deals=300 seed=0x11a5000 positions=2034 A=[gm:w=48] B=[gm:w=16] oracle_rollouts=24 threads=4
+  decisions=2034  differed=608 (29.9%)  elapsed=530s
+  A − B true-deal value per DECISION: +0.314 pts   deal-bootstrap95 [+0.088, +0.560]   (300 deals)
+  where they differ: mean +1.03 pts (sd 9.9);  A better 290, B better 226, equal 92
+    leads              n=509   differed=225  mean A−B +0.522
+    follows            n=1525  differed=383  mean A−B +0.236
+    landlord team      n=1046  differed=329  mean A−B +0.284
+    attackers          n=988   differed=279  mean A−B +0.333
+    early (≥17 cards)  n=625   differed=242  mean A−B +0.312
+    middle (9–16)      n=654   differed=236  mean A−B +0.498
+    late (≤8)          n=755   differed=130  mean A−B +0.140
