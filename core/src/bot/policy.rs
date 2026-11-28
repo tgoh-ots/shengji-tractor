@@ -738,8 +738,28 @@ fn honest_search_config(
         // heuristic (calculation-driven, decoupled from the playbook's
         // defensive instincts — see the prior/rollout selection above).
         rollout_policy,
-        enoch_features: EnochFeatures::empty(),
+        enoch_features: if grandmaster {
+            grandmaster_features()
+        } else {
+            EnochFeatures::empty()
+        },
     }
+}
+
+/// Experimental search features for the Grandmaster tier — and therefore for the
+/// ✨ advisor, which runs the same search — as a comma-separated list of
+/// [`EnochFeatures`] names in `GM_FEATURES` (e.g. `GM_FEATURES=evidence-gate`).
+/// Default: none, which is what every measurement of "Grandmaster" in the docs
+/// refers to. An unparseable value is ignored rather than half-applied. Read
+/// once per process.
+fn grandmaster_features() -> EnochFeatures {
+    static FEATURES: std::sync::OnceLock<EnochFeatures> = std::sync::OnceLock::new();
+    *FEATURES.get_or_init(|| {
+        std::env::var("GM_FEATURES")
+            .ok()
+            .and_then(|spec| EnochFeatures::parse(&spec).ok())
+            .unwrap_or_else(EnochFeatures::empty)
+    })
 }
 
 /// Choose the cards to play in the current trick for the given difficulty.

@@ -21,7 +21,8 @@ sampler, the committed tool's output format):
 | `regret_w16_vs_prior_oracle_heuristic.txt` | the same at 16 worlds, scored by the neutral oracle |
 | `regret_gate1_vs_gm_w16.txt`, `regret_gate2_vs_gm_w16.txt`, `regret_gate1_vs_gm_w48.txt` | evidence gate at 1 and 2 standard errors (`SHENGJI_GATE_SIGMAS`) vs the prior blend |
 | `regret_gate1_vs_gm_w16_big.txt`, `regret_gate1_vs_gm_w16_oracle_heuristic.txt` | the 1,500-deal confirmation, the same choices scored by each oracle |
-| `regret_ki2_vs_gm_w64.txt` | corrected kitty inference vs uniform at 64 worlds |
+| `regret_gate1_vs_gm_w16_replication_oracle_heuristic.txt` | replication on 3,000 fresh deals, neutral oracle |
+| `regret_ki2_vs_gm_w64.txt`, `regret_ki2_vs_gm_w64_confirm.txt` | corrected kitty inference vs uniform at 64 worlds: first 400 deals, then the 1,200-deal confirmation |
 
 **Earlier builds** (one shared random stream per decision, so two arms that
 sample worlds differently were NOT paired; kitty inference as first written;

@@ -6,8 +6,11 @@ better moves. Stronger per unit of search: seven ideas were measured at the
 level of individual decisions, and six change nothing measurable — including a
 corrected belief about what the declarer buried, a large and real error in the
 search's picture of the deal, at 16 worlds and at 64. The seventh, a more
-cautious rule for overruling the playbook (the *evidence gate*), is
-PENDING_GATE_SUMMARY Nothing here out-plays Grandmaster outright.
+cautious rule for overruling the playbook (the *evidence gate*), is a small gain
+at no cost: positive in all five runs, +0.07 to +0.12 points per decision
+depending on the oracle, with the pooled interval clear of zero under both. It
+ships off, behind `GM_FEATURES=evidence-gate`. Nothing here out-plays
+Grandmaster outright.
 
 The more useful result is about the search itself: it is far noisier than the
 repo's documents assume. Run twice on different sampled worlds, a 16-world
@@ -267,6 +270,7 @@ simulation cost mid-hand and most of it late, multiplied by the batch.
 | evidence gate (1 standard error) vs prior blend, 48 worlds | +0.094 | [−0.12, +0.30] | 1,377 | 19.2% |
 | evidence gate (1 standard error), confirmation, playbook oracle | **+0.130** | [+0.02, +0.24] | 10,258 | 22.6% |
 | the same choices, neutral oracle | +0.095 | [−0.02, +0.21] | 10,258 | 22.6% |
+| evidence gate (1 standard error), replication on 3,000 fresh deals, neutral oracle | +0.066 | [−0.01, +0.14] | 20,509 | 22.7% |
 
 * **Rollout policy:** no evidence either way; the answer flips with the oracle,
   which is the instrument's limit, not a finding about the policy.
@@ -289,15 +293,19 @@ simulation cost mid-hand and most of it late, multiplied by the batch.
   zero; at two it is indistinguishable from the blend. A positive estimate is
   what the playbook oracle would produce for *any* rule that plays the playbook's
   move more often (it scored the 16-world search +0.13 over the playbook where
-  the neutral oracle scored it +0.33), so the confirmation was run under both
-  oracles on the same 1,500 deals. The oracle that should flatter the gate gives
-  +0.13 and clears zero; the one that should penalise it gives +0.10 and just
-  does not. Four runs, two depths, two oracles, every estimate between +0.09 and
-  +0.13: this is the one change here with consistent evidence behind it — about
-  **a tenth of a point per decision, a third of what tripling the search buys,
-  for no extra work**. It is still a proxy measurement of a small effect, and it
-  changes Grandmaster's character (it overrules the playbook less often at low
-  depth), so it ships off. See the conclusions.
+  the neutral oracle scored it +0.33), so it was confirmed under both oracles on
+  the same 1,500 deals, and then replicated on 3,000 fresh deals under the
+  oracle that should penalise it. Five runs, two depths, two oracles, every
+  estimate between +0.07 and +0.13. Pooled over independent deals it is
+  +0.12 ± 0.09 under the playbook oracle and +0.08 ± 0.06 under the neutral one
+  (95%); where the two rules disagree the gate's move scores higher in 53% of
+  cases (2,088 to 1,825 in the replication). After the kitty-inference episode
+  that pattern — the same sign and size on every fresh set of deals — is the
+  standard, and this is the one change here that meets it: roughly **a tenth of
+  a point per decision, a third of what tripling the search buys, for no extra
+  work**. It remains a proxy measurement of a small effect, and it changes
+  Grandmaster's character (it overrules the playbook less often at low depth),
+  so it ships off. See the conclusions.
 
 ## What the review changed
 
@@ -348,13 +356,16 @@ and card conservation in every sampled world.
 * **Where the work goes at the root does not matter**: a wider candidate list
   and sequential halving are both clean nulls.
 * **How the root's answer is used does, a little.** The evidence gate is the one
-  candidate improvement to Grandmaster: about +0.1 per decision, consistent
-  across four runs and both oracles. It is off by default. Turning it on is a
-  product decision, not only a strength one — at low depth it makes Grandmaster
-  play the playbook's move more often, which narrows the "different style from
-  Enoch" the tier is advertised with. What would settle its strength is a
-  head-to-head match, which at this effect size needs on the order of a
-  thousand mirrored decks (hours of compute) to resolve.
+  measured improvement to Grandmaster: about +0.1 per decision, the same on
+  every fresh set of deals and under both oracles. It is off by default and can
+  be switched on for the Grandmaster tier and ✨ together, without a code change,
+  by setting `GM_FEATURES=evidence-gate`. Turning it on is a product decision as
+  much as a strength one: at low depth it makes Grandmaster play the playbook's
+  move more often, which narrows the "different style from Enoch" the tier is
+  advertised with — and it is where ✨ benefits most, since ✨ has the fewest
+  worlds. What would settle its effect on *winning* is a head-to-head match,
+  which at this size needs on the order of a thousand mirrored decks (hours of
+  compute) to resolve.
 * **Belief accuracy at the level of aggregates is not the bottleneck** — not at
   16 worlds, where it could not be, and not at 64, where it could. Further work
   on *where the trumps are* is unlikely to pay.
@@ -386,7 +397,9 @@ python3 docs/artifacts/grandmaster-lab-2026-11/interval_coverage.py aa.csv 150
 # candidates
 cargo run --release --example gm_lab -- regret 400 0x11F0000 gm:w=64,f=kitty-inference gm:w=64
 cargo run --release --example gm_lab -- regret 2000 0x11C0000 gm:w=16,f=sequential-halving gm:w=16
-cargo run --release --example gm_lab -- regret 600 0x1210000 gm:w=16,f=evidence-gate gm:w=16
+cargo run --release --example gm_lab -- regret 1500 0x1220000 gm:w=16,f=evidence-gate gm:w=16
+GM_LAB_ORACLE=heuristic cargo run --release --example gm_lab -- regret 3000 0x1240000 gm:w=16,f=evidence-gate gm:w=16
+cargo run --release --example gm_lab -- regret 1200 0x1230000 gm:w=64,f=kitty-inference gm:w=64
 cargo run --release --example gm_lab -- regret 1000 0x11A8000 gm:w=16,f=compound-follow+failed-throw-witness gm:w=16
 ```
 
