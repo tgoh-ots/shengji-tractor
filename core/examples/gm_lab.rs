@@ -35,7 +35,8 @@
 //! on the TRUE deal as a value-of-information yardstick. Keys: `w` worlds,
 //! `c` candidates, `r` rollout tricks (0 = whole hand), `rp` rollout policy
 //! (`heuristic`|`enoch`), `f` Enoch feature names joined with `+`, `t` a clock
-//! in milliseconds INSTEAD of a fixed world count.
+//! in milliseconds INSTEAD of a fixed world count, `s` a seed salt (`regret`
+//! only: `gm:w=16,s=1` vs `gm:w=16` is the same search on different worlds).
 
 use std::collections::HashMap;
 use std::env;
@@ -86,6 +87,7 @@ fn parse_arm(spec: &str) -> Arm {
     };
     let mut worlds = 16usize;
     let mut clock_ms: Option<u64> = None;
+    let mut seed_salt = 0u64;
     let mut features = EnochFeatures::empty();
     for option in options.split(',').filter(|o| !o.is_empty()) {
         let (key, value) = option
@@ -95,6 +97,7 @@ fn parse_arm(spec: &str) -> Arm {
             "w" => worlds = value.parse().expect("w=<worlds>"),
             "c" => max_candidates = value.parse().expect("c=<candidates>"),
             "t" => clock_ms = Some(value.parse().expect("t=<milliseconds>")),
+            "s" => seed_salt = value.parse().expect("s=<seed salt>"),
             "r" => {
                 let tricks: usize = value.parse().expect("r=<rollout tricks>");
                 rollout_tricks = if tricks == 0 { usize::MAX } else { tricks };
@@ -128,7 +131,9 @@ fn parse_arm(spec: &str) -> Arm {
             max_candidates,
             max_worlds: if clock_ms.is_some() { 400 } else { worlds },
             rollout_tricks,
-            seed: 0,
+            // Not a seed yet: `regret` mixes this salt into the per-position
+            // seed, so two arms with different salts sample different worlds.
+            seed: seed_salt,
             policy,
             rollout_policy,
             enoch_features: features,
@@ -657,12 +662,16 @@ fn run_regret(deals: usize, seed: u64, arm_a: &Arm, arm_b: &Arm, oracle_rollouts
                 };
                 let seed_for =
                     |salt: u64| seed ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ salt;
+                // The SAME search seed for both arms unless one asks for another
+                // (`s=<salt>`): when the arms differ only in how worlds are
+                // sampled this pairs their rollout streams. Two otherwise
+                // identical arms with different salts measure the search's own
+                // noise — how often a different draw of worlds changes the move.
+                let salted = |salt: u64| seed_for(1) ^ salt.wrapping_mul(0xD1B5_4A32_D192_ED03);
                 let mut config_a = arm_a.config;
-                config_a.seed = seed_for(1);
+                config_a.seed = salted(arm_a.config.seed);
                 let mut config_b = arm_b.config;
-                // The SAME search seed for both arms: when the arms differ only
-                // in how worlds are sampled this pairs their rollout streams.
-                config_b.seed = seed_for(1);
+                config_b.seed = salted(arm_b.config.seed);
                 let choose = |arm: &Arm, config: SearchConfig| {
                     if arm.sees_true_deal {
                         search_play_perfect_info(&position.truth, position.actor, config)

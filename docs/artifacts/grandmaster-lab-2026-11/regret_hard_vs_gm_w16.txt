@@ -1,0 +1,11 @@
+REGRET deals=1000 seed=0x11a8000 positions=6833 A=[gm:w=16,f=compound-follow+failed-throw-witness] B=[gm:w=16] oracle_rollouts=24 threads=4
+  decisions=6833  differed=2000 (29.3%)  elapsed=2156s
+  A − B true-deal value per DECISION: -0.014 pts   deal-bootstrap95 [-0.151, +0.126]   (1000 deals)
+  where they differ: mean -0.03 pts (sd 10.6);  A better 875, B better 858, equal 267
+    leads              n=1705  differed=711  mean A−B -0.291
+    follows            n=5128  differed=1289 mean A−B +0.085
+    landlord team      n=3449  differed=1039 mean A−B +0.034
+    attackers          n=3384  differed=961  mean A−B -0.054
+    early (≥17 cards)  n=2135  differed=630  mean A−B -0.113
+    middle (9–16)      n=2191  differed=910  mean A−B -0.049
+    late (≤8)          n=2507  differed=460  mean A−B +0.114
