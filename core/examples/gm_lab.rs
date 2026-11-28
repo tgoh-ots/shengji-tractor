@@ -48,7 +48,7 @@ use std::time::{Duration, Instant};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
-use shengji_core::bot::determinize::sample_hidden_hands_with_kitty_inference;
+use shengji_core::bot::determinize::{sample_hidden_hands_with_kitty_inference, BurialFit};
 use shengji_core::bot::enoch::EnochFeatures;
 use shengji_core::bot::harness::{
     bootstrap_mean_ci, mean, play_one_hand, play_one_hand_with_config_audited, print_paired_ab,
@@ -473,7 +473,8 @@ fn run_calib(deals: usize, seed: u64, worlds: usize, features: EnochFeatures) {
     let mut truth_all = WorldStats::default();
     let mut truth: Vec<WorldStats> = vec![WorldStats::default(); CALIB_STAGES.len()];
     let mut sampled: Vec<WorldStats> = vec![WorldStats::default(); CALIB_STAGES.len()];
-    let mut model_applied = vec![(0usize, 0usize); CALIB_STAGES.len()];
+    // (exact, approximate, sampled) worlds per stage.
+    let mut model_applied = vec![(0usize, 0usize, 0usize); CALIB_STAGES.len()];
     // (sampled worlds the public history proves impossible, worlds checked)
     let mut impossible = vec![(0usize, 0usize); CALIB_STAGES.len()];
     // (hidden cards placed with their true holder, hidden cards, the same for
@@ -531,11 +532,12 @@ fn run_calib(deals: usize, seed: u64, worlds: usize, features: EnochFeatures) {
                     )
                 } else {
                     sample_world_for_features(&view, observer, &mut rng, features)
-                        .map(|world| (world, false))
+                        .map(|world| (world, BurialFit::NotApplied))
                 };
-                if let Some((world, applied)) = world {
-                    model_applied[stage].1 += 1;
-                    model_applied[stage].0 += usize::from(applied);
+                if let Some((world, fit)) = world {
+                    model_applied[stage].2 += 1;
+                    model_applied[stage].0 += usize::from(fit == BurialFit::Exact);
+                    model_applied[stage].1 += usize::from(fit == BurialFit::Approximate);
                     tally(&world.play, Some(observer), &mut sampled[stage]);
                     // Does replaying the public history in this world break
                     // the rules? (Model-free: the opponent model is switched off.)
@@ -592,11 +594,13 @@ fn run_calib(deals: usize, seed: u64, worlds: usize, features: EnochFeatures) {
                 100.0 * ruled_out as f64 / checked as f64
             );
         }
-        let (applied, total) = model_applied[stage];
+        let (exact, approximate, total) = model_applied[stage];
         if features == EnochFeatures::KITTY_INFERENCE && total > 0 {
             println!(
-                "  burial model applied to {:.1}% of sampled worlds",
-                100.0 * applied as f64 / total as f64
+                "  burial model: {:.1}% of sampled worlds exact, {:.1}% approximate, {:.1}% not applied",
+                100.0 * exact as f64 / total as f64,
+                100.0 * approximate as f64 / total as f64,
+                100.0 * (total - exact - approximate) as f64 / total as f64
             );
         }
     }

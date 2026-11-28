@@ -1,27 +1,26 @@
 # Grandmaster lab — can the search be made stronger? (2026-11)
 
-**Short answer.** Faster, yes: the search is 1.39× quicker with identical play
-(see [`audit-2026-11-27.md`](audit-2026-11-27.md)). Stronger per unit of search,
-no — not by anything tried here. The search's *belief* about hidden cards turned
-out to be badly wrong in a specific, fixable way, and fixing it made **no
-measurable difference to its decisions**. That is a real result, measured to
-±0.1 points per decision against a +0.95 ceiling, and it narrows where the
-remaining strength can be.
+**Short answer.** PENDING_SUMMARY
 
 This was authorised as a new initiative after the
 [2026-07-11 closure](strategy/four-player-bot-exploration-closure-2026-07-11.md),
 which ended the previous program with "no candidate proved superior to Enoch-0".
 Nothing here reopens that program's slots or seeds; every seed below is new
-(`0x11A…`, `0xCA11…`). Nothing here claims superiority over Enoch or Grandmaster,
-and no bot's default behaviour changed: both new mechanisms ship **off**, behind
-per-contestant feature flags.
+(`0x11A…`–`0x11F…`, `0xCA11…`). No bot's default behaviour changed: every new
+mechanism ships **off**, behind a per-contestant feature flag. (One internal
+change is on for everyone and is distribution-neutral: each sampled world now
+draws from its own random stream. Fixed-seed outputs differ from earlier builds.)
+
+An independent reviewer was then asked to break this work rather than confirm
+it. Several of its findings changed the conclusions; they are folded in below
+and listed under [What the review changed](#what-the-review-changed).
 
 ## The instrument
 
 Win-rate cannot resolve small effects in this game — the closure document's own
 numbers show intervals of ±6 points of level utility at 300 mirrored decks.
-`core/examples/gm_lab.rs` adds two measurements with far more power, plus a
-conventional match mode. All run the search at **fixed work** (a set number of
+`core/examples/gm_lab.rs` adds two measurements with more power, plus a
+conventional match mode. They run the search at **fixed work** (a set number of
 worlds, a deadline that never binds), so two arms can share a process and
 machine load is irrelevant.
 
@@ -33,33 +32,50 @@ machine load is irrelevant.
 * **`regret` — are the decisions better?** Runs two search configurations on the
   same real positions. Where they choose differently, both choices are scored by
   rolling the *true* deal forward (24 playbook rollouts, common random numbers).
-  The deal is held fixed, so deal luck cancels exactly. Reported as points per
-  decision with a bootstrap interval that resamples whole deals.
+  The deal is held fixed, so deal luck cancels. Reported as the mean over deals
+  of the per-decision difference, with a bootstrap interval that resamples whole
+  deals.
 * **`match`** — paired mirrored-deck head-to-head, multi-threaded.
 
-Two yardsticks calibrate `regret`, so a null there means something:
+### What the instrument can and cannot see
 
-| comparison (Grandmaster shape) | A − B, points per decision | 95% interval | decisions |
-|---|---|---|---|
-| perfect information vs honest search, 16 worlds | **+0.945** | [+0.58, +1.31] | 2,004 |
-| 48 worlds vs 16 worlds | **+0.314** | [+0.09, +0.56] | 2,034 |
+Three controls bound what a `regret` number means. Read every result below
+against them.
 
-The first is an upper bound on what *any* improvement to the belief could be
-worth: the same search, handed the true deal. It is worth most on leads (+2.4)
-and least on follows (+0.5). The second shows the instrument sees an *honest*
-improvement too: tripling the search is worth a third of that ceiling. (On a
-logarithmic scale that puts the audit's 1.39× speed-up at very roughly +0.1.)
+| control (Grandmaster shape) | A − B, points per decision | 95% interval | decisions | choices differ |
+|---|---|---|---|---|
+| perfect information vs honest search, 16 worlds | **+0.945** | [+0.58, +1.31] | 2,004 | — |
+| 48 worlds vs 16 worlds | **+0.314** | [+0.09, +0.56] | 2,034 | — |
+| *the same search twice, different sampled worlds*, 16 worlds | −0.120 | [−0.41, +0.19] | 2,079 | **44.7%** |
+| *the same search twice, different sampled worlds*, 48 worlds | −0.390 | [−0.73, −0.05] | 1,017 | **37.9%** |
 
-Caveats on the instrument, stated once:
-
-* The oracle scores a choice by playbook rollouts of the true deal. It measures
-  "how good was this move if everyone plays the playbook from here", which is a
-  proxy for strength, not strength. The perfect-information arm is selected by
-  nearly the same criterion it is scored on, so +0.945 is a generous ceiling.
+* **The search is noisy.** Given a fresh draw of worlds, a 16-world Grandmaster
+  search changes its own move in 45% of decisions, and a 48-world one in 38%.
+  Any change to *how worlds are sampled* therefore changes about that share of
+  moves for no reason, and its real effect has to be found underneath.
+* **The intervals are a little too narrow.** PENDING_COVERAGE
+* **The oracle is not neutral.** A choice is scored by rolling the true deal out
+  with one fixed policy. Scoring the *same* 941 disagreements between playbook
+  rollouts and neutral rollouts gives +0.07 with a playbook oracle and −0.28 with
+  a neutral one: each oracle favours the arm that searched with its policy. For
+  comparisons that change the rollout policy that is a systematic error of about
+  ±0.3. For comparisons that change only the belief or the allocation of work
+  (everything else below) both arms share a rollout policy and the bias has no
+  preferred direction — but "how good was this move if everyone plays the
+  playbook from here" remains a proxy for strength, not strength.
+* **The +0.945 is a generous ceiling, and not a like-for-like one.** The
+  perfect-information arm is the Omniscient tier's search: besides seeing the
+  deal, it considers leads the honest arm filters out, drops throws the real
+  hands prove would fail, and takes the best rollout average outright where the
+  honest arm blends a fifth of the playbook prior into its choice. It is also
+  scored on the very deal it searched. What an honest sampler could reach is a
+  *perfect posterior*, which is unmeasured and lower.
+* **Sub-group lines have no intervals.** The tool prints leads / follows / teams /
+  stages for orientation. Two identical arms produced sub-group means from −1.1
+  to +0.2; nothing is concluded from them here.
 * Positions come from greedy-playbook self-play, with the kitty buried by the
-  Enoch rule unless stated.
-* Per-decision values do not add up to a per-hand margin: a hand's decisions are
-  not independent, and later ones can recover earlier ones.
+  Enoch rule unless stated, and the harness has the eventual kitty-holder bid
+  first and once. Per-decision values do not add up to a per-hand margin.
 
 ## Finding 1 — the search's picture of the declarer is wrong
 
@@ -72,69 +88,71 @@ At the opening lead, over 400 deals:
 
 | | reality | uniform belief | with kitty inference |
 |---|---|---|---|
-| trumps held by the kitty-holder | 11.4 | 8.3 | 10.4 |
+| trumps held by the kitty-holder | 11.4 | 7.8 | 10.4 |
 | trumps in the kitty | 0.0 | 2.7 | 0.0 |
-| side suits the kitty-holder is already void in | 0.79 | 0.00 | 0.68 |
-| points in the kitty | 19.1 | 14.8 | 18.0 |
-| trumps held by each other seat | 8.0 | 8.3 | 8.5 |
+| side suits the kitty-holder is already void in | 0.79 | 0.01 | 0.66 |
+| kitty cards in a suit the kitty-holder holds none of | 4.3 | 0.0 | 3.6 |
+| points in the kitty | 19.1 | 15.2 | 18.2 |
+| trumps held by each other seat | 8.0 | 8.5 | 8.5 |
 
-The uniform belief has the declarer three trumps light and never void, when it
-is in fact void in a side suit in three deals out of four before a card is
-played. The error persists all hand, because the kitty's eight positions are a
-growing share of the unknown cards: with seven cards left the uniform sampler
-still puts 2.5 trumps in the kitty.
+The uniform belief has the declarer three and a half trumps light and never
+void, when it is in fact void in a side suit in three deals out of four before a
+card is played. The error persists all hand, because the kitty's eight positions
+are a growing share of the unknown cards: with seven cards left the uniform
+sampler still puts 2.9 trumps in the kitty.
 
 **Kitty inference** (`EnochFeatures::KITTY_INFERENCE`,
-`determinize::sample_hidden_hands_with_kitty_inference`) draws from the right
-posterior instead. The kitty-holder's original 33 cards *were* a uniform draw,
-so: sample its still-hidden cards uniformly, apply the burial rule to the full
-33, and keep the split only if it is consistent with the cards that seat has
-since played. Which rule to apply is public — a bot's tier is shown to everyone,
-and each tier buries deterministically; a human is modelled with the Enoch rule.
-Late in the hand almost no uniform sample survives that test, so it falls back to
-worlds whose kitty is merely trump-free (the one fact every burial shares) and
-re-splits those. It never returns fewer worlds than the base sampler.
+`determinize::sample_hidden_hands_with_kitty_inference`) models the burial. The
+kitty-holder's hand and the kitty are drawn as one pool, the burial rule is
+applied to that seat's whole original holding, and the split is kept only if it
+is consistent with everything the seat has since played and shown. Which rule to
+apply is public — a bot's tier is shown to everyone, and each tier buries
+deterministically; a human is modelled with the Enoch rule. It never returns
+fewer worlds than the base sampler.
+
+It is an approximation to the posterior, not the posterior, in three ways:
+
+* **It ignores the bidding.** The seat that won the declaration is not an
+  average hand even before the kitty. That is the remaining gap in the table:
+  10.4 trumps believed against 11.4 real, and half a trump too many for everyone
+  else. (Part of the 11.4 is this harness, where the kitty-holder always bids
+  first.)
+* **Late in the hand the exact test often fails**, and it falls back to pools
+  whose kitty positions are merely trump-free (the one fact every burial shares),
+  re-split by the rule but not reweighted. Share of sampled worlds that are exact
+  draws / approximations / plain fallbacks: 100 / 0 / 0% at 25 cards,
+  98 / 2 / 0% at 19, 80 / 17 / 3% at 13, 60 / 29 / 12% at 7.
+* **It assumes the right burial rule.** Burying with the *plain* rule
+  (Easy/Expert's: no points buried, no suit voided) while the inference assumes
+  the Enoch rule keeps the trump facts right, but the inference then believes in
+  18 kitty points (real: 0) and 0.65 voids (real: 0.07) — worse than the uniform
+  belief on both. For bot opponents the rule is known exactly and this cannot
+  happen. For a human it can; a mixture of rules would be the honest model and is
+  not built.
 
 Belief accuracy through the hand (share of hidden cards placed with their true
 holder; all cards / "power" cards — jokers, trump-rank, aces, kings):
 
 | cards left | uniform | kitty inference | play inference | both |
 |---|---|---|---|---|
-| 25 | 38.2 / 39.5 | 40.2 / 42.4 | 38.7 / 40.4 | 40.7 / 43.6 |
-| 19 | 37.9 / 39.1 | 41.6 / 42.7 | 38.9 / 39.8 | 42.3 / 43.5 |
-| 13 | 37.4 / 39.4 | 43.6 / 45.5 | 38.5 / 40.0 | 44.6 / 46.8 |
-| 7 | 37.8 / 37.3 | 48.0 / 45.6 | 40.6 / 40.2 | 50.7 / 48.1 |
+| 25 | 38.2 / 39.6 | 40.4 / 42.9 | 38.6 / 40.7 | 40.9 / 44.0 |
+| 19 | 37.9 / 39.4 | 42.1 / 43.2 | 38.9 / 40.3 | 43.2 / 44.5 |
+| 13 | 37.4 / 39.6 | 44.2 / 45.0 | 38.2 / 39.8 | 45.5 / 46.1 |
+| 7 | 37.9 / 37.6 | 49.8 / 45.8 | 40.9 / 40.2 | 52.4 / 48.2 |
 
-**When the model of the opponent is wrong.** Burying with the *plain* rule
-(Easy/Expert's: no points buried, no suit voided) while the inference assumes
-the Enoch rule: the trump facts stay right (kitty trumps 0.0, kitty-holder trumps
-10.4 vs 11.2 real), but the inference now believes in 18 kitty points (real: 0)
-and 0.66 voids (real: 0.07) — worse than the uniform belief on both. For bot
-opponents the rule is known exactly and this cannot happen. For a human it can,
-and a mixture of rules would be the honest model; that is not built.
+Even with both, more than half the hidden cards are in the wrong hand.
 
-## Finding 2 — the better belief does not improve decisions
+## Finding 2 — correcting the belief: PENDING_F2_TITLE
 
-| comparison | A − B, points per decision | 95% interval | decisions | differed |
+| comparison | A − B, points per decision | 95% interval | decisions | choices differ |
 |---|---|---|---|---|
-| kitty inference vs uniform, 16 worlds | −0.184 | [−0.459, +0.090] | 2,054 | 34.9% |
-| kitty inference vs uniform, 16 worlds (confirmation) | **+0.032** | [−0.065, +0.124] | 13,696 | 33.4% |
-| kitty + play inference vs uniform, 48 worlds | +0.157 | [−0.183, +0.505] | 2,071 | 41.8% |
-| kitty + play inference vs uniform, 16 worlds (confirmation) | PENDING_KIPI16 | PENDING_KIPI16_CI | PENDING_KIPI16_N | PENDING_KIPI16_DIFF |
-| rule-consistent worlds only vs uniform, 16 worlds | PENDING_HARD | PENDING_HARD_CI | PENDING_HARD_N | PENDING_HARD_DIFF |
+| kitty inference vs uniform, 16 worlds | −0.184 | [−0.46, +0.09] | 2,054 | 34.9% |
+| kitty inference vs uniform, 16 worlds (confirmation) | +0.032 | [−0.07, +0.12] | 13,696 | 33.4% |
+| rule-consistent worlds only vs uniform, 16 worlds | −0.014 | [−0.15, +0.13] | 6,833 | 29.3% |
+| kitty + play inference vs uniform, 48 worlds | +0.157 | [−0.18, +0.51] | 2,071 | 41.8% |
+| kitty inference (corrected sampler, paired worlds) vs uniform, 64 worlds | PENDING_KI64 | PENDING_KI64_CI | PENDING_KI64_N | PENDING_KI64_DIFF |
 
-The first run looked mildly negative; seven times the data shows it was noise.
-Kitty inference is worth between −0.07 and +0.12 points per decision — at most an
-eighth of what perfect information is worth, and consistent with nothing. No
-subgroup (leads, follows, either team, any stage of the hand) departs from zero.
-
-Why a large correction to the belief buys nothing is not established. The most
-likely reading: what a decision turns on is *which particular cards* a particular
-opponent holds — who has the ace, who can beat this — and aggregate structure,
-even a three-trump error about one seat, rarely changes which of eight candidate
-moves comes out on top. The placement table says the same thing from the other
-side: after all the inference, six hidden cards in ten are still in the wrong
-hand.
+PENDING_F2_BODY
 
 ## Finding 3 — play-based inference is sound, weak and expensive
 
@@ -154,53 +172,103 @@ Two things it established:
   follow would have been illegal with those cards, or an observed lead would
   have been cut down as a failed throw. Over 400 deals the share of uniformly
   sampled worlds ruled out this way is 2% at the opening, **60% with 19 cards
-  left, 62% with 13, and 47% with 7**. The true deal is never rejected
-  (`the_true_deal_is_never_ruled_out`), and this part needs no model of the
-  opponent. The base sampler enforces card counts and shown voids, but not what
-  a follow implies about pairs and tractors, nor what a successful throw implies
-  about everyone else's cards. (The July program's `compound-follow` and
-  `failed-throw-witness` flags address the same gap by a different route; see
-  the last row of the table in Finding 2.)
+  left, 62% with 13, and 47% with 7**. This part needs no model of the opponent.
+  The base sampler enforces card counts and shown voids, but not what a follow
+  implies about pairs and tractors, nor what a successful throw implies about
+  everyone else's cards. The July program's `compound-follow` and
+  `failed-throw-witness` flags close the same gap by a different route (1.4%,
+  1.3% and 0.6% impossible) — and, per the table in Finding 2, playing only in
+  possible worlds changes nothing measurable at 16 worlds.
 * **The belief barely moves.** At a batch of 4 the placement score rises by one
-  to three points; at a batch of 64 — far too slow to use — by three to eight.
-  Discarding only the impossible worlds moves it by under one point. The
-  playbook's top choice is the same for most holdings, so most plays say little.
+  to three points over uniform; at a batch of 64 — far too slow to use, and
+  measured on only 60 deals — by up to four mid-hand and nine at the end.
+  Discarding only the impossible worlds, with no model of the opponent, moves it
+  by under one point. The playbook's top choice is the same for most holdings,
+  so most plays say little.
+
+The true deal must never be ruled out. For two-deck play that holds
+(`the_true_deal_is_never_ruled_out`). The review found a case where it did not:
+with three or more decks the same lead can be *read* more than one way (AAAKK as
+a triple and a pair, or as a tractor and a single), the readings can have
+different winners, and the replay used the engine's default reading rather than
+the one the leader chose. Leads are now replayed under their recorded reading
+(`the_true_deal_is_not_ruled_out_by_a_lead_read_differently_from_the_default`).
 
 Its cost is a full replay per candidate world: roughly a fifth of a world's
 simulation cost mid-hand and most of it late, multiplied by the batch.
 
+## Finding 4 — changes at the root
+
+| comparison (16 worlds unless stated) | A − B, points per decision | 95% interval | decisions | choices differ |
+|---|---|---|---|---|
+| playbook rollouts vs neutral rollouts, playbook oracle | +0.074 | [−0.25, +0.40] | 2,036 | 46.2% |
+| the same choices, neutral oracle | −0.281 | [−0.63, +0.06] | 2,036 | 46.2% |
+| 12 root candidates vs 8 (1.5× the work) | +0.022 | [−0.09, +0.14] | 2,032 | 5.5% |
+| sequential halving vs flat allocation, equal work | PENDING_SH | PENDING_SH_CI | PENDING_SH_N | PENDING_SH_DIFF |
+
+* **Rollout policy:** no evidence either way; the answer flips with the oracle,
+  which is the instrument's limit, not a finding about the policy.
+* **A wider root does nothing.** Candidates nine to twelve almost never win.
+* **Sequential halving** (`EnochFeatures::SEQUENTIAL_HALVING`): PENDING_SH_BODY
+
+## What the review changed
+
+The reviewer's findings on the experiments, and what was done about each:
+
+* *The two regret arms were not paired, and "choices differ in 33%" was the
+  search's own noise.* Correct. The comment claiming the arms shared a rollout
+  stream was wrong: the kitty-inference sampler draws a different number of
+  random numbers, so the streams diverged from the first world. Each world now
+  forks its own stream, the noise floor is measured directly (the control rows
+  above), and the conclusion drawn from the 16-world nulls is narrowed
+  accordingly.
+* *"Kitty inference draws from the right posterior" was false three ways.*
+  Correct. One was a sampler bias and is fixed (shown voids were enforced before
+  hand and kitty were re-split, so a declarer who had buried a whole suit was
+  under-weighted); one is reduced (four times as many exact attempts; the shares
+  are now reported); one stands and is stated (bidding).
+* *Play inference could rule out the true deal.* Correct; fixed (Finding 3).
+* *The +0.945 "ceiling" was described as the same search with the true deal, and
+  used as the headroom available to an honest sampler.* Both corrected above.
+* *"Speed is the one lever that demonstrably works" and "1.39× ≈ +0.1" were
+  extrapolations.* Correct: the 16→48 world result does not say what 1.39× buys
+  at production world counts, and the repo's own record is that Grandmaster's 3×
+  budget only ties Enoch. Withdrawn; see the conclusions.
+* *Provenance.* The calibration outputs were not committed, and the regret
+  outputs came from builds older than the commit. Every calibration was re-run on
+  the final build and is committed; `docs/artifacts/grandmaster-lab-2026-11/README.md`
+  says which build produced each file.
+
+It tried and failed to break: the sign convention, the oracle's units, the
+deal-clustered bootstrap, the calibration tallies, the honesty of both samplers,
+and card conservation in every sampled world.
+
 ## What this rules in and out
 
-* **Speed is the one lever that demonstrably works**, and there is more of it:
-  the profile is now dominated by allocation and hashing, which a dense
-  card-indexed representation would remove.
-* **Belief accuracy at the level of aggregates is not the bottleneck.** Further
-  work on *where the trumps are* is unlikely to pay.
-* **The remaining headroom (+0.95 per decision) is in specific card locations.**
-  Getting at it needs a sampler that can actually reach the posterior — MCMC over
-  card swaps with an incremental likelihood (each seat's likelihood depends only
-  on its own hand, so a swap between two seats re-scores only those two) — rather
-  than resampling a handful of uniform draws. That is a larger project than this
-  one, and its payoff is bounded by how informative the playbook's choices are,
-  which Finding 3 suggests is "not very".
-* **Nothing here out-plays Grandmaster.** The honest tiers still share one
-  heuristic space.
+PENDING_CONCLUSIONS
 
 ## Reproducing
 
 ```bash
+# belief
 cargo run --release --example gm_lab -- calib 400 0xCA11B 6
 cargo run --release --example gm_lab -- calib 400 0xCA11B 6 kitty-inference
+cargo run --release --example gm_lab -- calib 400 0xCA11B 6 play-inference
 GM_LAB_KITTY=easy cargo run --release --example gm_lab -- calib 300 0xCA11C 6 kitty-inference
+# controls
 cargo run --release --example gm_lab -- regret 300 0x11A3000 omni:w=16 gm:w=16
-cargo run --release --example gm_lab -- regret 2000 0x11A1000 gm:w=16,f=kitty-inference gm:w=16
 cargo run --release --example gm_lab -- regret 300 0x11A5000 gm:w=48 gm:w=16
-cargo run --release --example gm_lab -- regret 300 0x11A6000 gm:w=48,f=kitty-inference+play-inference gm:w=48
+cargo run --release --example gm_lab -- regret 300 0x11D0000 gm:w=16,s=1 gm:w=16
+GM_LAB_DUMP=aa.csv cargo run --release --example gm_lab -- regret 2400 0x11E0000 gm:w=4,s=1 gm:w=4
+# candidates
+cargo run --release --example gm_lab -- regret 400 0x11F0000 gm:w=64,f=kitty-inference gm:w=64
+cargo run --release --example gm_lab -- regret 2000 0x11C0000 gm:w=16,f=sequential-halving gm:w=16
+cargo run --release --example gm_lab -- regret 1000 0x11A8000 gm:w=16,f=compound-follow+failed-throw-witness gm:w=16
 ```
 
 Results are not byte-reproducible (hash-map iteration order leaks into
-tie-breaks); compare intervals. The 2,000-deal run takes about 40 minutes on four
-cores.
+tie-breaks, and the per-world random streams changed during this work); compare
+intervals. A 2,000-deal 16-world run takes about 40 minutes on four cores.
 
 ## Sources
 
@@ -220,7 +288,8 @@ be fetched from this environment, so no formula or number is quoted from them.
   rolls worlds out with an honest policy instead, so the problem they fix is
   largely absent here.
 * Sagers, Winands, Soemers — *Anytime Sequential Halving in Monte-Carlo Tree
-  Search* (arXiv:2411.07171). Root allocation by racing was already tried and
-  rejected in the July program (`paired-racing-v1`/`v2`).
+  Search* (arXiv:2411.07171). The July program tried root allocation by racing
+  (`paired-racing-v1`/`v2`) and measured it by win-rate only; Finding 4 measures
+  the plain version at the decision level.
 * Shan — *ShengJi+: Playing Tractor with Deep Reinforcement Learning* (UC
   Berkeley EECS-2023-127).

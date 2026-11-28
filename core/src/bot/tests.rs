@@ -5241,7 +5241,7 @@ fn test_kitty_inference_worlds_stay_consistent_with_everything_public() {
                 continue;
             };
             worlds += 1;
-            modelled += usize::from(applied);
+            modelled += usize::from(applied.applied());
 
             // Same cards overall, same hand sizes, observer's hand untouched.
             assert_eq!(every_card(&world.play), every_card(truth));

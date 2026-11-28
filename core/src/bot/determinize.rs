@@ -1519,11 +1519,32 @@ fn resplit_exchanger_and_kitty(
     )))
 }
 
+/// How a world returned by [`sample_hidden_hands_with_kitty_inference`] relates
+/// to the burial model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BurialFit {
+    /// A draw from the modelled posterior: a uniform holding that the burial
+    /// rule splits consistently with everything the exchanger has played.
+    Exact,
+    /// The rule was applied, but to a biased proposal (trump-free kitty
+    /// positions, not reweighted) and possibly to the unplayed cards only.
+    Approximate,
+    /// An ordinary constraint-consistent world: the model had nothing to say,
+    /// or nothing sampled fit it.
+    NotApplied,
+}
+
+impl BurialFit {
+    pub fn applied(self) -> bool {
+        self != BurialFit::NotApplied
+    }
+}
+
 /// Sample a hidden world whose kitty is what its holder would have buried (the
 /// [`EnochFeatures::KITTY_INFERENCE`] hypothesis). See
 /// [`resplit_exchanger_and_kitty`] for the model and the measurements behind it.
 ///
-/// Returns the world and whether the burial model was applied to it. When no
+/// Returns the world and how the burial model was applied to it. When no
 /// sampled world fits the model within [`KITTY_INFERENCE_ATTEMPTS`] tries — or
 /// the model has nothing to say about this position — the result is an ordinary
 /// constraint-consistent sample, so this can never return fewer worlds than the
@@ -1537,17 +1558,17 @@ pub fn sample_hidden_hands_with_kitty_inference<R: Rng>(
     rng: &mut R,
     features: EnochFeatures,
     proposal: Option<&dyn HiddenAssignmentProposal>,
-) -> Option<(DeterminizedWorld, bool)> {
+) -> Option<(DeterminizedWorld, BurialFit)> {
     let base_features = features.without(EnochFeatures::KITTY_INFERENCE);
     let plain = BaseSample::default();
     if !kitty_model_applies(view, me) {
         return sample_hidden_hands_inner(view, me, rng, proposal, base_features, plain)
-            .map(|world| (world, false));
+            .map(|world| (world, BurialFit::NotApplied));
     }
     let knowledge = Knowledge::from_play_view_with_features(view, me, base_features);
-    let accept = |play: PlayPhase| {
+    let accept = |play: PlayPhase, fit: BurialFit| {
         history_constraints_satisfied(view, &play, base_features)
-            .then_some((DeterminizedWorld { play }, true))
+            .then_some((DeterminizedWorld { play }, fit))
     };
     // The exchanger's hand and the kitty are drawn as ONE pool (see
     // `BaseSample::pooled_with_kitty`); the re-split enforces its voids. Such a
@@ -1581,7 +1602,7 @@ pub fn sample_hidden_hands_with_kitty_inference<R: Rng>(
             BurialConditioning::Exact,
         ) {
             KittyResplit::Resplit(play) => {
-                if let Some(accepted) = accept(*play) {
+                if let Some(accepted) = accept(*play, BurialFit::Exact) {
                     return Some(accepted);
                 }
             }
@@ -1624,7 +1645,7 @@ pub fn sample_hidden_hands_with_kitty_inference<R: Rng>(
             if let KittyResplit::Resplit(play) =
                 resplit_exchanger_and_kitty(view, me, &world.play, &knowledge, conditioning)
             {
-                if let Some(accepted) = accept(*play) {
+                if let Some(accepted) = accept(*play, BurialFit::Approximate) {
                     return Some(accepted);
                 }
             }
@@ -1645,7 +1666,7 @@ pub fn sample_hidden_hands_with_kitty_inference<R: Rng>(
         },
     )
     .or_else(|| sample_hidden_hands_inner(view, me, rng, proposal, base_features, plain))
-    .map(|world| (world, false))
+    .map(|world| (world, BurialFit::NotApplied))
 }
 
 fn sample_hidden_hands_with_proposal_and_features<R: Rng>(

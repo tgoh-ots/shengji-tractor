@@ -1,0 +1,155 @@
+CALIB deals=400 seed=0xca11b worlds/position=6 features=[play-inference]  (kitty buried by Enoch, Enoch bids, greedy play)
+--- TRUTH at the opening lead (all seats) ---
+  exchanger trumps             mean  11.54   sd  2.53
+  declarer trumps (≠exchanger) mean   9.56   sd  2.17
+  other seat trumps            mean   7.98   sd  1.03
+  exchanger void side suits    mean   0.77   sd  0.44
+  kitty trumps                 mean   0.00   sd  0.00
+  kitty points                 mean  19.07   sd  5.32
+  kitty cards in exchanger voids mean   4.20   sd  2.66
+  lift vs an average hidden slot   exchanger  declarer     other     kitty
+    joker                               1.36      0.94      0.99      0.00
+    trump-rank                          1.32      1.26      0.99      0.00
+    trump A/K                           1.52      1.32      0.92      0.00
+    trump low                           1.42      1.13      0.96      0.00
+    side Ace                            1.19      0.84      1.05      0.00
+    side point                          0.74      0.89      1.00      1.87
+    side low                            0.78      0.94      1.02      1.54
+
+--- 25 cards left — TRUTH hidden from a non-exchanger seat ---
+  exchanger trumps             mean  11.38   sd  2.37
+  other seat trumps            mean   8.00   sd  1.32
+  exchanger void side suits    mean   0.79   sd  0.43
+  kitty trumps                 mean   0.00   sd  0.00
+  kitty points                 mean  19.07   sd  5.32
+  kitty cards in exchanger voids mean   4.25   sd  2.62
+  lift vs an average hidden slot   exchanger  declarer     other     kitty
+    joker                               1.37       -        0.99      0.00
+    trump-rank                          1.39       -        0.98      0.00
+    trump A/K                           1.61       -        0.88      0.00
+    trump low                           1.49       -        0.94      0.00
+    side Ace                            0.63       -        1.33      0.00
+    side point                          0.71       -        0.99      1.86
+    side low                            0.79       -        1.01      1.53
+--- 25 cards left — SAMPLER belief of that seat ---
+  exchanger trumps             mean   7.97   sd  2.15
+  other seat trumps            mean   8.36   sd  1.39
+  exchanger void side suits    mean   0.01   sd  0.08
+  kitty trumps                 mean   2.67   sd  1.28
+  kitty points                 mean  15.28   sd  9.73
+  kitty cards in exchanger voids mean   0.01   sd  0.17
+  lift vs an average hidden slot   exchanger  declarer     other     kitty
+    joker                               1.02       -        0.99      0.97
+    trump-rank                          1.03       -        0.98      1.02
+    trump A/K                           1.04       -        0.98      0.97
+    trump low                           1.03       -        0.99      0.98
+    side Ace                            0.78       -        1.10      1.02
+    side point                          0.99       -        1.00      1.03
+    side low                            1.00       -        1.00      1.00
+  hidden cards placed with their TRUE holder: 38.6% of all, 40.7% of power cards (jokers, trump-rank, A, K)
+  sampled worlds the public play history proves IMPOSSIBLE: 0.1%
+
+--- 19 cards left — TRUTH hidden from a non-exchanger seat ---
+  exchanger trumps             mean  10.61   sd  2.08
+  declarer trumps (≠exchanger) mean   9.20   sd  3.83
+  other seat trumps            mean   7.34   sd  2.04
+  exchanger void side suits    mean   0.90   sd  0.41
+  kitty trumps                 mean   0.00   sd  0.00
+  kitty points                 mean  19.45   sd  4.93
+  kitty cards in exchanger voids mean   4.64   sd  2.38
+  lift vs an average hidden slot   exchanger  declarer     other     kitty
+    joker                               1.32      0.73      1.06      0.00
+    trump-rank                          1.46      1.12      0.98      0.00
+    trump A/K                           1.64      1.18      0.90      0.00
+    trump low                           1.47      1.39      0.98      0.00
+    side Ace                            0.03      1.26      1.68      0.00
+    side point                          0.75      0.84      0.92      1.95
+    side low                            0.73      0.82      0.99      1.66
+--- 19 cards left — SAMPLER belief of that seat ---
+  exchanger trumps             mean   7.84   sd  2.43
+  declarer trumps (≠exchanger) mean   7.73   sd  1.86
+  other seat trumps            mean   7.28   sd  1.65
+  exchanger void side suits    mean   0.37   sd  0.50
+  kitty trumps                 mean   2.92   sd  1.35
+  kitty points                 mean  15.06   sd 10.00
+  kitty cards in exchanger voids mean   0.84   sd  1.37
+  lift vs an average hidden slot   exchanger  declarer     other     kitty
+    joker                               1.11      1.06      0.96      0.94
+    trump-rank                          1.08      1.29      0.98      0.91
+    trump A/K                           1.12      1.02      0.96      0.90
+    trump low                           1.08      0.92      0.98      0.94
+    side Ace                            0.87      1.00      1.05      1.06
+    side point                          0.95      1.15      1.01      1.05
+    side low                            0.95      0.91      1.02      1.04
+  hidden cards placed with their TRUE holder: 38.9% of all, 40.3% of power cards (jokers, trump-rank, A, K)
+  sampled worlds the public play history proves IMPOSSIBLE: 30.3%
+
+--- 13 cards left — TRUTH hidden from a non-exchanger seat ---
+  exchanger trumps             mean   8.62   sd  1.94
+  declarer trumps (≠exchanger) mean   6.89   sd  2.62
+  other seat trumps            mean   6.18   sd  2.26
+  exchanger void side suits    mean   1.38   sd  0.61
+  kitty trumps                 mean   0.00   sd  0.00
+  kitty points                 mean  19.03   sd  5.16
+  kitty cards in exchanger voids mean   5.45   sd  2.14
+  lift vs an average hidden slot   exchanger  declarer     other     kitty
+    joker                               1.42      1.36      1.10      0.00
+    trump-rank                          1.51      1.65      1.05      0.00
+    trump A/K                           1.68      1.88      0.96      0.00
+    trump low                           1.53      0.70      1.06      0.00
+    side Ace                            0.01      1.65      1.79      0.00
+    side point                          0.67      0.99      0.85      2.02
+    side low                            0.56      0.75      0.96      1.84
+--- 13 cards left — SAMPLER belief of that seat ---
+  exchanger trumps             mean   7.01   sd  2.20
+  declarer trumps (≠exchanger) mean   6.43   sd  2.47
+  other seat trumps            mean   5.43   sd  1.80
+  exchanger void side suits    mean   1.03   sd  0.57
+  kitty trumps                 mean   3.09   sd  1.41
+  kitty points                 mean  15.38   sd  9.68
+  kitty cards in exchanger voids mean   2.33   sd  1.69
+  lift vs an average hidden slot   exchanger  declarer     other     kitty
+    joker                               1.23      1.03      0.93      0.85
+    trump-rank                          1.28      0.99      0.91      0.86
+    trump A/K                           1.25      1.07      0.93      0.84
+    trump low                           1.22      1.18      0.93      0.86
+    side Ace                            0.69      1.23      1.12      1.09
+    side point                          0.85      0.99      1.03      1.14
+    side low                            0.79      0.88      1.07      1.11
+  hidden cards placed with their TRUE holder: 38.2% of all, 39.8% of power cards (jokers, trump-rank, A, K)
+  sampled worlds the public play history proves IMPOSSIBLE: 33.1%
+
+--- 7 cards left — TRUTH hidden from a non-exchanger seat ---
+  exchanger trumps             mean   5.61   sd  1.32
+  declarer trumps (≠exchanger) mean   4.93   sd  2.12
+  other seat trumps            mean   4.28   sd  1.60
+  exchanger void side suits    mean   2.42   sd  0.68
+  kitty trumps                 mean   0.00   sd  0.00
+  kitty points                 mean  19.22   sd  5.21
+  kitty cards in exchanger voids mean   7.05   sd  1.49
+  lift vs an average hidden slot   exchanger  declarer     other     kitty
+    joker                               1.61      1.16      1.29      0.00
+    trump-rank                          1.87      1.69      1.15      0.00
+    trump A/K                           2.10      1.09      1.05      0.00
+    trump low                           1.49      1.39      1.34      0.00
+    side Ace                            0.07      0.00      2.06      0.00
+    side point                          0.41      1.01      0.71      1.98
+    side low                            0.24      0.40      0.78      2.03
+--- 7 cards left — SAMPLER belief of that seat ---
+  exchanger trumps             mean   4.54   sd  1.52
+  declarer trumps (≠exchanger) mean   3.79   sd  1.89
+  other seat trumps            mean   3.46   sd  1.40
+  exchanger void side suits    mean   1.83   sd  0.72
+  kitty trumps                 mean   2.71   sd  1.36
+  kitty points                 mean  15.65   sd  9.35
+  kitty cards in exchanger voids mean   4.01   sd  1.82
+  lift vs an average hidden slot   exchanger  declarer     other     kitty
+    joker                               1.45      0.73      1.00      0.64
+    trump-rank                          1.39      1.08      1.00      0.67
+    trump A/K                           1.48      0.93      0.95      0.69
+    trump low                           1.32      1.32      1.01      0.71
+    side Ace                            0.55      2.17      1.16      1.04
+    side point                          0.75      0.87      0.95      1.30
+    side low                            0.56      0.90      1.03      1.33
+  hidden cards placed with their TRUE holder: 40.9% of all, 40.2% of power cards (jokers, trump-rank, A, K)
+  sampled worlds the public play history proves IMPOSSIBLE: 19.1%
