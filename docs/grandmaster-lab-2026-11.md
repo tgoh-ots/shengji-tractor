@@ -2,12 +2,12 @@
 
 **Short answer.** Faster, yes: the search is 1.39× quicker with identical play
 (see [`audit-2026-11-27.md`](audit-2026-11-27.md)), and more search does buy
-better moves. Stronger per unit of search: one small, consistent gain and one open question.
-Six ideas were measured at the level of individual decisions. Four are clean
-nulls. A more cautious rule for overruling the playbook (the *evidence gate*) is
-worth about +0.1 points per decision in every run, at no cost. A corrected
-belief about what the declarer buried is PENDING_KI_SUMMARY Nothing here
-out-plays Grandmaster outright.
+better moves. Stronger per unit of search: seven ideas were measured at the
+level of individual decisions, and six change nothing measurable — including a
+corrected belief about what the declarer buried, a large and real error in the
+search's picture of the deal, at 16 worlds and at 64. The seventh, a more
+cautious rule for overruling the playbook (the *evidence gate*), is
+PENDING_GATE_SUMMARY Nothing here out-plays Grandmaster outright.
 
 The more useful result is about the search itself: it is far noisier than the
 repo's documents assume. Run twice on different sampled worlds, a 16-world
@@ -170,7 +170,7 @@ holder; all cards / "power" cards — jokers, trump-rank, aces, kings):
 
 Even with both, more than half the hidden cards are in the wrong hand.
 
-## Finding 2 — correcting the belief does nothing at 16 worlds; at 64 it may
+## Finding 2 — correcting the belief does not improve decisions
 
 | comparison | A − B, points per decision | 95% interval | decisions | choices differ |
 |---|---|---|---|---|
@@ -179,31 +179,37 @@ Even with both, more than half the hidden cards are in the wrong hand.
 | rule-consistent worlds only vs uniform, 16 worlds | −0.014 | [−0.15, +0.13] | 6,833 | 29.3% |
 | kitty + play inference vs uniform, 48 worlds | +0.157 | [−0.18, +0.51] | 2,071 | 41.8% |
 | kitty inference (corrected sampler, paired worlds) vs uniform, 64 worlds | +0.144 | [−0.04, +0.33] | 2,724 | 28.4% |
-| the same, confirmation on 1,200 further deals | PENDING_KI64B | PENDING_KI64B_CI | PENDING_KI64B_N | PENDING_KI64B_DIFF |
+| the same, confirmation on 1,200 further deals | +0.003 | [−0.11, +0.12] | 8,197 | 28.9% |
 
-**At 16 worlds: nothing.** Three belief corrections, the largest run resolving
-±0.1, all sit on zero. The reason is in the controls: a 16-world search re-decides
-45% of its moves on any fresh draw of worlds, so a better *distribution* of
-worlds is buried under the luck of *which* sixteen were drawn. ("Choices differ
-in 33%" for kitty inference is exactly that: the three positions in four where
-the inference applies, times the 45% noise rate.) The first version of this
-document read these nulls as "belief accuracy is not the bottleneck". They do not
-show that. They show it is not the bottleneck *at 16 worlds*, where nothing about
-the worlds can be.
+**At 16 worlds: nothing, and nothing could show.** Three belief corrections,
+the largest run resolving ±0.1, all sit on zero. The controls say why: a 16-world
+search re-decides 45% of its moves on any fresh draw of worlds, so a better
+*distribution* of worlds is buried under the luck of *which* sixteen were drawn.
+("Choices differ in 33%" for kitty inference is exactly that: the three positions
+in four where the inference applies, times the noise rate.) The first version of
+this document read these nulls as "belief accuracy is not the bottleneck". On
+their own they do not show that — only that it is not the bottleneck at 16
+worlds, where nothing about the worlds can be.
 
-**At 48–64 worlds: perhaps.** Both runs at higher depth come out positive by
-about the same amount — +0.16 (kitty and play inference, 48 worlds, first
-sampler) and +0.14 (kitty inference alone, 64 worlds, corrected sampler and
-paired worlds) — and neither excludes zero. Pooled they are +0.15 ± 0.16 (95%), which
-is not a result, and by the standard set above (an interval that only just
-clears zero means run more deals) would not be one even if it were slightly
-tighter. If the confirmation holds, the effect is about half of what tripling
-the search buys, for a sampler that costs well under a millisecond per world.
+**At 64 worlds: nothing either.** This was the review's open question, so it was
+run with the corrected sampler and paired worlds. The first 400 deals came out
+at +0.14, not clear of zero, and matched an earlier +0.16 at 48 worlds closely
+enough to look like the start of a result. The pre-declared confirmation on
+1,200 fresh deals came out at +0.003. Pooled, the corrected sampler at 64 worlds
+is +0.05 ± 0.10 (95%): at most half of what tripling the search buys, and
+consistent with nothing.
 
-Two cautions before anyone turns it on. The model is exact for a bot kitty-holder
-and a guess for a human one, and a wrong guess is worse than no model (Finding
-1); a first deployment should apply it only when the kitty-holder is a bot. And
-every number here is bot-against-bot under one burial rule.
+So the original conclusion stands after all, on better evidence than it was
+first given: at the depths measured, fixing a three-trump error in the search's
+picture of the declarer does not make it choose better moves. The likely reading
+is that a decision turns on *which particular cards* a particular opponent holds
+— who has the ace, who can beat this — and aggregate structure rarely changes
+which of eight candidates comes out on top. The placement table says the same
+from the other side: after all the inference, more than half the hidden cards
+are still in the wrong hand.
+
+The episode is also the best illustration here of why a few hundred deals are
+not enough: two independent runs agreed on +0.15 and it was noise.
 
 ## Finding 3 — play-based inference is sound, weak and expensive
 
@@ -349,9 +355,9 @@ and card conservation in every sampled world.
   Enoch" the tier is advertised with. What would settle its strength is a
   head-to-head match, which at this effect size needs on the order of a
   thousand mirrored decks (hours of compute) to resolve.
-* **Belief accuracy is open, not closed.** It cannot matter at 16 worlds and may
-  matter at 64. The confirmation run decides whether kitty inference is the
-  first measured improvement to the search or a seventh null.
+* **Belief accuracy at the level of aggregates is not the bottleneck** — not at
+  16 worlds, where it could not be, and not at 64, where it could. Further work
+  on *where the trumps are* is unlikely to pay.
 * **The +0.95 between honest and perfect-information play is not headroom an
   honest search can claim.** How much of it a perfect posterior would recover is
   unknown. Reaching for it means a sampler that can actually move through the

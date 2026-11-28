@@ -1,0 +1,11 @@
+REGRET deals=1200 seed=0x1230000 positions=8197 A=[gm:w=64,f=kitty-inference] B=[gm:w=64] oracle=EnochHeuristicx24 kitty=Enoch threads=4
+  decisions=8197  differed=2371 (28.9%)  elapsed=5691s
+  A − B true-deal value per decision (mean of per-deal means): +0.003 pts   deal-bootstrap95 [-0.112, +0.122]   (1200 deals)
+  where they differ: mean -0.01 pts (sd 10.0);  A better 954, B better 976, equal 441
+    leads              n=2049  differed=663  mean A−B -0.070
+    follows            n=6148  differed=1708 mean A−B +0.018
+    landlord team      n=4062  differed=780  mean A−B -0.035
+    attackers          n=4135  differed=1591 mean A−B +0.026
+    early (≥17 cards)  n=2552  differed=918  mean A−B +0.001
+    middle (9–16)      n=2600  differed=877  mean A−B +0.083
+    late (≤8)          n=3045  differed=576  mean A−B -0.083
