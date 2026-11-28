@@ -39,21 +39,36 @@ machine load is irrelevant.
 
 ### What the instrument can and cannot see
 
-Three controls bound what a `regret` number means. Read every result below
-against them.
+Three kinds of control bound what a `regret` number means. Read every result
+below against them.
 
 | control (Grandmaster shape) | A − B, points per decision | 95% interval | decisions | choices differ |
 |---|---|---|---|---|
-| perfect information vs honest search, 16 worlds | **+0.945** | [+0.58, +1.31] | 2,004 | — |
-| 48 worlds vs 16 worlds | **+0.314** | [+0.09, +0.56] | 2,034 | — |
+| perfect information vs honest search, 16 worlds | **+0.945** | [+0.58, +1.31] | 2,004 | 50.2% |
+| 48-world search vs the playbook's first choice (no search) | **+0.507** | [+0.18, +0.85] | 2,054 | 43.6% |
+| 48 worlds vs 16 worlds | **+0.314** | [+0.09, +0.56] | 2,034 | 29.9% |
+| 16-world search vs the playbook's first choice (no search) | +0.128 | [−0.08, +0.34] | 6,784 | 45.4% |
+| *the same search twice, different sampled worlds*, 4 worlds | +0.063 | [−0.06, +0.19] | 16,393 | **47.3%** |
 | *the same search twice, different sampled worlds*, 16 worlds | −0.120 | [−0.41, +0.19] | 2,079 | **44.7%** |
 | *the same search twice, different sampled worlds*, 48 worlds | −0.390 | [−0.73, −0.05] | 1,017 | **37.9%** |
 
+* **The scale.** Perfect information is worth about a point per decision. The
+  search itself is worth half a point at 48 worlds and is not distinguishable
+  from *no search at all* at 16. An improvement worth having is a few tenths of
+  a point; 300 deals resolve about ±0.3 and 2,000 about ±0.1.
 * **The search is noisy.** Given a fresh draw of worlds, a 16-world Grandmaster
   search changes its own move in 45% of decisions, and a 48-world one in 38%.
   Any change to *how worlds are sampled* therefore changes about that share of
   moves for no reason, and its real effect has to be found underneath.
-* **The intervals are a little too narrow.** PENDING_COVERAGE
+* **The intervals are about right, and no better than that.** By symmetry the
+  identical-arms rows are exactly zero in truth, yet the 48-world one excludes
+  zero. Checked directly on the 2,400-deal run
+  (`docs/artifacts/grandmaster-lab-2026-11/interval_coverage.py`): the bootstrap
+  half-width matches normal theory, and intervals on random 150- and 300-deal
+  sub-samples miss at the nominal 5%; but of 16 disjoint 150-deal chunks 3
+  exclude zero where 0.8 are expected, and per-deal differences are heavy-tailed
+  (kurtosis 6.6). An interval from a few hundred deals that only just clears
+  zero is a reason to run more deals, not a result.
 * **The oracle is not neutral.** A choice is scored by rolling the true deal out
   with one fixed policy. Scoring the *same* 941 disagreements between playbook
   rollouts and neutral rollouts gives +0.07 with a playbook oracle and −0.28 with
@@ -205,6 +220,9 @@ simulation cost mid-hand and most of it late, multiplied by the batch.
 | the same choices, neutral oracle | −0.281 | [−0.63, +0.06] | 2,036 | 46.2% |
 | 12 root candidates vs 8 (1.5× the work) | +0.022 | [−0.09, +0.14] | 2,032 | 5.5% |
 | sequential halving vs flat allocation, equal work | +0.019 | [−0.07, +0.10] | 13,655 | 20.9% |
+| evidence gate (1 standard error) vs prior blend | +0.093 | [−0.06, +0.24] | 4,088 | 21.3% |
+| evidence gate (2 standard errors) vs prior blend | +0.041 | [−0.18, +0.27] | 4,088 | 37.3% |
+| evidence gate (1 standard error) vs prior blend, 48 worlds | PENDING_GATE48 | PENDING_GATE48_CI | PENDING_GATE48_N | PENDING_GATE48_DIFF |
 
 * **Rollout policy:** no evidence either way; the answer flips with the oracle,
   which is the instrument's limit, not a finding about the policy.
@@ -216,6 +234,14 @@ simulation cost mid-hand and most of it late, multiplied by the batch.
   elimination, so this comparison was paired from the start, and it is the
   tightest null here: at most a third of what tripling the worlds buys. Putting
   the work where the contest is does not substitute for more work.
+* **Evidence gate** (`EnochFeatures::EVIDENCE_GATE`). The search's final choice
+  blends a fixed fifth of the playbook prior into the rollout averages, whether
+  those averages come from 16 worlds or 400. The gate instead keeps the
+  playbook's first choice unless another candidate beats it *on the same worlds*
+  by more than a set number of standard errors — evidence in proportion to the
+  noise actually observed. Both arms run identical rollouts and differ only in
+  the last line, so this is the most tightly paired comparison here.
+  PENDING_GATE_BODY
 
 ## What the review changed
 
@@ -264,11 +290,14 @@ GM_LAB_KITTY=easy cargo run --release --example gm_lab -- calib 300 0xCA11C 6 ki
 # controls
 cargo run --release --example gm_lab -- regret 300 0x11A3000 omni:w=16 gm:w=16
 cargo run --release --example gm_lab -- regret 300 0x11A5000 gm:w=48 gm:w=16
+cargo run --release --example gm_lab -- regret 1000 0x1200000 gm:w=16 gm:w=0
 cargo run --release --example gm_lab -- regret 300 0x11D0000 gm:w=16,s=1 gm:w=16
 GM_LAB_DUMP=aa.csv cargo run --release --example gm_lab -- regret 2400 0x11E0000 gm:w=4,s=1 gm:w=4
+python3 docs/artifacts/grandmaster-lab-2026-11/interval_coverage.py aa.csv 150
 # candidates
 cargo run --release --example gm_lab -- regret 400 0x11F0000 gm:w=64,f=kitty-inference gm:w=64
 cargo run --release --example gm_lab -- regret 2000 0x11C0000 gm:w=16,f=sequential-halving gm:w=16
+cargo run --release --example gm_lab -- regret 600 0x1210000 gm:w=16,f=evidence-gate gm:w=16
 cargo run --release --example gm_lab -- regret 1000 0x11A8000 gm:w=16,f=compound-follow+failed-throw-witness gm:w=16
 ```
 

@@ -16,7 +16,10 @@ sampler, the committed tool's output format):
 | `calib_kitty_inference_wrong_model.txt` | kitty buried by the plain rule, inference assuming the Enoch rule (`GM_LAB_KITTY=easy`) |
 | `calib_play_inference_batch64.txt` | `SHENGJI_PI_BATCH=64`, 60 deals |
 | `calib_play_inference_consistency_only.txt` | `SHENGJI_PI_DECAY=1.0`: impossible worlds discarded, no opponent model |
-| `regret_noise_w4.txt`, `regret_noise_w4_per_deal.csv` | identical arms, different sampled worlds, 2,400 deals; the per-deal sums behind the interval-coverage check |
+| `regret_noise_w4.txt`, `regret_noise_w4_per_deal.csv` | identical arms, different sampled worlds, 2,400 deals; the per-deal sums behind the interval-coverage check (`python3 interval_coverage.py regret_noise_w4_per_deal.csv 150`) |
+| `regret_w16_vs_prior.txt`, `regret_w48_vs_prior.txt` | the search vs the playbook's first choice with no search (`gm:w=0`) |
+| `regret_w16_vs_prior_oracle_heuristic.txt` | the same at 16 worlds, scored by the neutral oracle |
+| `regret_gate1_vs_gm_w16.txt`, `regret_gate2_vs_gm_w16.txt`, `regret_gate1_vs_gm_w48.txt` | evidence gate at 1 and 2 standard errors (`SHENGJI_GATE_SIGMAS`) vs the prior blend |
 | `regret_ki2_vs_gm_w64.txt` | corrected kitty inference vs uniform at 64 worlds |
 
 **Earlier builds** (one shared random stream per decision, so two arms that
