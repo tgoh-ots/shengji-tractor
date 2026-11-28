@@ -498,6 +498,34 @@ fn push_legal_candidate(
     }
 }
 
+/// [`push_legal_candidate`] for a proposal that another candidate family may
+/// ALREADY have validated against this same position. A key present in
+/// `known_legal` was accepted by the mechanics engine moments ago, so asking it
+/// again is pure repetition — and for a multi-card follow that question runs the
+/// combinatorial format matcher.
+#[allow(clippy::too_many_arguments)]
+fn push_candidate_reusing_verdicts(
+    p: &PlayPhase,
+    me: PlayerID,
+    trump: Trump,
+    mut cards: Vec<Card>,
+    candidates: &mut Vec<Vec<Card>>,
+    seen: &mut CandidateKeySet<Vec<char>>,
+    cap: usize,
+    known_legal: &CandidateKeySet<Vec<char>>,
+) {
+    if cards.is_empty() || candidates.len() >= cap {
+        return;
+    }
+    canonicalize_play(trump, &mut cards);
+    let key = canonical_play_key(&cards);
+    if !seen.contains(&key) && (known_legal.contains(&key) || p.can_play_cards(me, &cards).is_ok())
+    {
+        seen.insert(key);
+        candidates.push(cards);
+    }
+}
+
 fn canonical_candidate_order(trump: Trump, candidates: &mut Vec<Vec<Card>>) {
     for candidate in candidates.iter_mut() {
         canonicalize_play(trump, candidate);
@@ -926,16 +954,99 @@ pub(crate) fn rollout_follow_candidates(p: &PlayPhase, me: PlayerID) -> Vec<Vec<
 }
 
 fn follow_candidates_with_cap(p: &PlayPhase, me: PlayerID, cap: usize) -> Vec<Vec<Card>> {
+    follow_candidates_impl(p, me, cap, true)
+}
+
+/// Whether the follow generator may use its construction-proven shortcuts.
+///
+/// A follow in an ordinary (non-rainbow, bombs-off) trick is legal only if it
+/// satisfies one NECESSARY shape, read straight off
+/// `TrickFormat::is_legal_play`:
+///
+/// * holding at least as many led-suit cards as the trick needs, every card
+///   played must be of the led suit; and
+/// * holding fewer, the play must contain ALL of them (the remainder may be
+///   anything).
+///
+/// Rainbow tricks and bomb policies add other legal shapes, so both keep the
+/// exhaustive generate-and-test path.
+fn follow_shape_is_forced(p: &PlayPhase, is_rainbow: bool) -> bool {
+    !is_rainbow && !p.propagated().bomb_policy.bombs_enabled()
+}
+
+/// The legal follows to a single-card lead, built directly instead of proposed
+/// and then validated one at a time.
+///
+/// For one required card the rule collapses completely: any led-suit card when
+/// the seat holds the suit, otherwise any card at all. That is precisely the set
+/// the general path arrives at, because its exhaustive family enumerates every
+/// distinct card and keeps the legal ones — but it gets there by running the
+/// mechanics matcher on the whole hand, twice for led-suit cards, on what is by
+/// far the most common trick shape in a rollout.
+///
+/// Returns `None` whenever the shortcut does not apply, and the caller falls
+/// back to the general path.
+fn single_card_follow_candidates(
+    p: &PlayPhase,
+    hand: &HashMap<Card, usize>,
+    trump: Trump,
+    led_suit: EffectiveSuit,
+    is_rainbow: bool,
+    cap: usize,
+) -> Option<Vec<Vec<Card>>> {
+    if !follow_shape_is_forced(p, is_rainbow) || hand.contains_key(&Card::Unknown) {
+        return None;
+    }
+    let held = hand.iter().filter(|(_, &count)| count > 0).count();
+    // The general path only enumerates the whole action space when it fits the
+    // cap; outside that it returns a bounded structural subset instead.
+    if held == 0 || held > cap {
+        return None;
+    }
+    let holds_suit = hand
+        .iter()
+        .any(|(card, &count)| count > 0 && trump.effective_suit(*card) == led_suit);
+    let mut singles: Vec<Vec<Card>> = hand
+        .iter()
+        .filter(|(card, &count)| {
+            count > 0 && (!holds_suit || trump.effective_suit(**card) == led_suit)
+        })
+        .map(|(&card, _)| vec![card])
+        .collect();
+    canonical_candidate_order(trump, &mut singles);
+    Some(singles)
+}
+
+fn follow_candidates_impl(
+    p: &PlayPhase,
+    me: PlayerID,
+    cap: usize,
+    allow_shortcuts: bool,
+) -> Vec<Vec<Card>> {
     let hand = match p.hands().get(me) {
-        Ok(h) => h.clone(),
+        Ok(h) => h,
         Err(_) => return vec![],
     };
     let trick_format = match p.trick().trick_format() {
-        Some(tf) => tf.clone(),
+        Some(tf) => tf,
         None => return vec![],
     };
     let trump = trick_format.trump();
     let num_required = trick_format.size();
+    let cap = cap.max(1);
+
+    if allow_shortcuts && num_required == 1 {
+        if let Some(singles) = single_card_follow_candidates(
+            p,
+            hand,
+            trump,
+            trick_format.suit(),
+            trick_format.is_rainbow(),
+            cap,
+        ) {
+            return singles;
+        }
+    }
 
     let mut available_cards: Vec<Card> = Card::cards(
         hand.iter()
@@ -945,7 +1056,6 @@ fn follow_candidates_with_cap(p: &PlayPhase, me: PlayerID, cap: usize) -> Vec<Ve
     .collect();
     canonicalize_play(trump, &mut available_cards);
 
-    let cap = cap.max(1);
     let mut structural_candidates: Vec<Vec<Card>> = vec![];
     let mut structural_seen = CandidateKeySet::default();
 
@@ -970,7 +1080,7 @@ fn follow_candidates_with_cap(p: &PlayPhase, me: PlayerID, cap: usize) -> Vec<Ve
             let play = top_up(
                 &matched,
                 &available_cards,
-                &hand,
+                hand,
                 trump,
                 trick_format.suit(),
                 num_required,
@@ -1159,7 +1269,7 @@ fn follow_candidates_with_cap(p: &PlayPhase, me: PlayerID, cap: usize) -> Vec<Ve
     let mut bomb_candidates = Vec::new();
     let mut bomb_seen = CandidateKeySet::default();
     if p.propagated().bomb_policy.bombs_enabled() {
-        let entries = hand_entries(&hand, trump, |_| true);
+        let entries = hand_entries(hand, trump, |_| true);
         for (card, count) in entries {
             for size in 4..=count {
                 push_legal_candidate(
@@ -1179,13 +1289,56 @@ fn follow_candidates_with_cap(p: &PlayPhase, me: PlayerID, cap: usize) -> Vec<Ve
     // required length and let mechanics filter it. This gives complete legal-
     // equivalence coverage in endgames while avoiding a late-hand C(27,k)
     // explosion. Larger spaces stay on the structured proposals above.
-    let entries = hand_entries(&hand, trump, |_| true);
+    let entries = hand_entries(hand, trump, |_| true);
     let combinations = count_multiset_combinations(&entries, num_required, cap);
     let mut exhaustive_candidates = Vec::new();
     let mut exhaustive_seen = CandidateKeySet::default();
     if combinations <= cap {
-        for play in enumerate_multiset_combinations(&entries, num_required, combinations.max(1)) {
-            push_legal_candidate(
+        // The gate above is deliberately computed over the WHOLE hand so that the
+        // shortcut below changes how much work is done, never when it is done.
+        let proposals = if allow_shortcuts && follow_shape_is_forced(p, trick_format.is_rainbow()) {
+            // Enumerate only plays of the one shape that can be legal (see
+            // `follow_shape_is_forced`). The mechanics engine still validates
+            // each one, so the surviving set is identical to filtering the full
+            // enumeration — minus the proposals that could never have passed.
+            let (in_suit, off_suit): (Vec<_>, Vec<_>) = entries
+                .iter()
+                .copied()
+                .partition(|(card, _)| trump.effective_suit(*card) == trick_format.suit());
+            let held_in_suit: usize = in_suit.iter().map(|(_, count)| count).sum();
+            if held_in_suit >= num_required {
+                enumerate_multiset_combinations(&in_suit, num_required, combinations.max(1))
+            } else {
+                let forced: Vec<Card> = in_suit
+                    .iter()
+                    .flat_map(|&(card, count)| std::iter::repeat_n(card, count))
+                    .collect();
+                enumerate_multiset_combinations(
+                    &off_suit,
+                    num_required - held_in_suit,
+                    combinations.max(1),
+                )
+                .into_iter()
+                .map(|fill| {
+                    let mut play = forced.clone();
+                    play.extend(fill);
+                    play
+                })
+                .collect()
+            }
+        } else {
+            enumerate_multiset_combinations(&entries, num_required, combinations.max(1))
+        };
+        // The structural family above has already put many of these exact plays
+        // to the mechanics engine; reuse those verdicts when shortcuts are on.
+        let no_verdicts = CandidateKeySet::default();
+        let known_legal = if allow_shortcuts {
+            &structural_seen
+        } else {
+            &no_verdicts
+        };
+        for play in proposals {
+            push_candidate_reusing_verdicts(
                 p,
                 me,
                 trump,
@@ -1193,6 +1346,7 @@ fn follow_candidates_with_cap(p: &PlayPhase, me: PlayerID, cap: usize) -> Vec<Ve
                 &mut exhaustive_candidates,
                 &mut exhaustive_seen,
                 cap,
+                known_legal,
             );
         }
     }
@@ -1209,7 +1363,7 @@ fn follow_candidates_with_cap(p: &PlayPhase, me: PlayerID, cap: usize) -> Vec<Ve
     if candidates.is_empty() {
         let fallback = simple_follow(
             &available_cards,
-            &hand,
+            hand,
             trump,
             trick_format.suit(),
             num_required,
@@ -6644,6 +6798,98 @@ mod tests {
                 .iter()
                 .any(|candidate| candidate == &vec![bomb; 4]),
             "an enabled bomb must not be starved by structural follows"
+        );
+    }
+
+    /// The follow generator's shortcuts must be INVISIBLE: for every position
+    /// they must return exactly the candidates the original generate-and-test
+    /// path returns, in the same order. Search behaviour then cannot change —
+    /// only how long each rollout ply takes.
+    ///
+    /// Compared across every draw policy, with and without bombs / rainbows /
+    /// a third deck (triples), at the rollout cap, the root cap, and a tiny cap
+    /// that forces the "action space too large to enumerate" branch.
+    #[test]
+    fn follow_candidate_shortcuts_match_the_exhaustive_generator() {
+        use crate::bot::harness::{
+            play_one_hand_with_config_audited, HarnessConfig, PlayBrain, Seat,
+        };
+        use crate::bot::BotDifficulty;
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        use shengji_mechanics::trick::{BombPolicy, CompoundFormats, TrickDrawPolicy};
+
+        let seat = Seat {
+            play: PlayBrain::HeuristicDirect(HeuristicVersion::New),
+            bid: BotDifficulty::Easy,
+            kitty: BotDifficulty::Easy,
+        };
+        let draw_policies = [
+            TrickDrawPolicy::NoProtections,
+            TrickDrawPolicy::LongerTuplesProtected,
+            TrickDrawPolicy::OnlyDrawTractorOnTractor,
+            TrickDrawPolicy::LongerTuplesProtectedAndOnlyDrawTractorOnTractor,
+            TrickDrawPolicy::NoFormatBasedDraw,
+        ];
+        let rule_variants = [
+            (2usize, BombPolicy::NoBombs, None),
+            (3, BombPolicy::NoBombs, None),
+            (2, BombPolicy::AllowBombs, None),
+            (2, BombPolicy::AllowBombsSuitFollowing, Some(4)),
+        ];
+
+        let mut follows_checked = 0usize;
+        let mut shortcut_follows = 0usize;
+        for (policy_index, &trick_draw_policy) in draw_policies.iter().enumerate() {
+            for (variant_index, &(decks, bomb_policy, rainbows)) in rule_variants.iter().enumerate()
+            {
+                let config = HarnessConfig {
+                    decks: vec![Deck::default(); decks],
+                    trick_draw_policy,
+                    bomb_policy,
+                    compound_formats: CompoundFormats { rainbows },
+                    ..HarnessConfig::default()
+                };
+                for deal in 0..2u64 {
+                    let seed =
+                        0xF011_0000 + ((policy_index * 16 + variant_index) as u64) * 8 + deal;
+                    let mut rng = StdRng::seed_from_u64(seed);
+                    play_one_hand_with_config_audited(
+                        &[seat; 4],
+                        &config,
+                        &mut rng,
+                        &mut |state, actor, _| {
+                            let Some(format) = state.trick().trick_format() else {
+                                return;
+                            };
+                            follows_checked += 1;
+                            if follow_shape_is_forced(state, format.is_rainbow()) {
+                                shortcut_follows += 1;
+                            }
+                            for cap in [3usize, 64, 256] {
+                                assert_eq!(
+                                    follow_candidates_impl(state, actor, cap, true),
+                                    follow_candidates_impl(state, actor, cap, false),
+                                    "shortcut diverged: seed={seed:#x} cap={cap} \
+                                     policy={trick_draw_policy:?} bombs={bomb_policy:?} \
+                                     rainbows={rainbows:?} format={:?}",
+                                    format.units(),
+                                );
+                            }
+                        },
+                    );
+                }
+            }
+        }
+        // Guard against a vacuous pass (e.g. the harness silently playing no
+        // hands, or every position taking the non-shortcut branch).
+        assert!(
+            follows_checked > 2_000,
+            "only {follows_checked} follows compared"
+        );
+        assert!(
+            shortcut_follows > 1_000,
+            "only {shortcut_follows} shortcut follows"
         );
     }
 }

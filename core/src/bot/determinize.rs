@@ -135,9 +135,17 @@ impl Knowledge {
         let total_points = invariants.map(|i| i.total_points).unwrap_or(0);
         let total_trumps = invariants.map(|i| i.total_trumps).unwrap_or(0);
         let hands = p.hands();
-        let mut seen: HashMap<Card, usize> = HashMap::new();
-        let mut hidden_counts: HashMap<PlayerID, usize> = HashMap::new();
+        // Sized for every distinct card face up front: this map is rebuilt on
+        // every rollout ply, and growing it from empty re-hashed its contents
+        // three or four times per build.
+        let mut seen: HashMap<Card, usize> = HashMap::with_capacity(64);
+        let mut hidden_counts: HashMap<PlayerID, usize> =
+            HashMap::with_capacity(p.propagated().players().len());
         let mut unknown_public_cards = 0usize;
+        // Only the friend-revelation hypothesis reads this second tally, so it
+        // is only built when that feature is on (it doubled the per-ply hashing
+        // for every other caller).
+        let track_public_plays = features.contains(EnochFeatures::FRIEND_REVELATION);
         let mut visible_public_plays: HashMap<Card, usize> = HashMap::new();
 
         let note_visible = |seen: &mut HashMap<Card, usize>, card: Card, count: usize| {
@@ -172,7 +180,9 @@ impl Knowledge {
                     unknown_public_cards += 1;
                 } else {
                     note_visible(&mut seen, card, 1);
-                    *visible_public_plays.entry(card).or_default() += 1;
+                    if track_public_plays {
+                        *visible_public_plays.entry(card).or_default() += 1;
+                    }
                 }
             }
         }
@@ -181,11 +191,13 @@ impl Knowledge {
                 unknown_public_cards += count;
             } else {
                 note_visible(&mut seen, card, count);
-                *visible_public_plays.entry(card).or_default() += count;
+                if track_public_plays {
+                    *visible_public_plays.entry(card).or_default() += count;
+                }
             }
         }
 
-        if features.contains(EnochFeatures::FRIEND_REVELATION) {
+        if track_public_plays {
             // A revealed friend proves the called occurrence left a hand even in
             // rooms that hide the completed play identities. Skipped occurrences
             // are public too. Fix only the deficit beyond already-visible plays;
