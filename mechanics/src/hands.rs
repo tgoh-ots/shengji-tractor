@@ -142,6 +142,19 @@ impl Hands {
         self.hands.get(&id)
     }
 
+    /// Total number of cards held across every seat (saturating).
+    ///
+    /// Hands deserialize from a count-encoded map, so the size of the encoded
+    /// form says nothing about how many cards it describes: a few bytes can
+    /// claim billions. Callers that accept hands from an untrusted source use
+    /// this to bound the work before expanding the counts into cards.
+    pub fn total_cards(&self) -> usize {
+        self.hands
+            .values()
+            .flat_map(|hand| hand.values())
+            .fold(0usize, |total, &count| total.saturating_add(count))
+    }
+
     pub fn is_empty(&self) -> bool {
         !self.hands.values().any(|h| h.values().any(|c| *c > 0))
     }

@@ -184,9 +184,39 @@ impl<S: State> Storage<S, ()> for HashMapStorage<S> {
             false
         };
         if should_cleanup_key {
-            info!(self.logger, "Cleaning up state"; "key" => stringify(&key), "subscriber_id" => subscriber_id);
             s.remove(&key);
-            m.remove(&key);
+            match m.get_mut(&key) {
+                // Worth keeping for someone to come back to (see
+                // `State::retain_without_subscribers`). Restart its idle clock so
+                // `prune`'s abandoned-state grace period is measured from the
+                // moment the last subscriber left, not from the last update.
+                Some((state, touched)) if state.retain_without_subscribers() => {
+                    info!(self.logger, "Retaining unobserved state"; "key" => stringify(&key), "subscriber_id" => subscriber_id);
+                    *touched = Instant::now();
+                }
+                _ => {
+                    info!(self.logger, "Cleaning up state"; "key" => stringify(&key), "subscriber_id" => subscriber_id);
+                    m.remove(&key);
+                }
+            }
+        }
+    }
+
+    async fn evict_oldest_unobserved(self) -> bool {
+        let mut m = self.state_map.lock().await;
+        let s = self.subscribers.lock().await;
+        let oldest = m
+            .iter()
+            .filter(|(key, _)| s.get(*key).map(|ss| ss.is_empty()).unwrap_or(true))
+            .min_by_key(|(_, (_, touched))| *touched)
+            .map(|(key, _)| key.to_vec());
+        match oldest {
+            Some(key) => {
+                info!(self.logger, "Evicting unobserved state for capacity"; "key" => stringify(&key));
+                m.remove(&key);
+                true
+            }
+            None => false,
         }
     }
 
@@ -234,4 +264,123 @@ impl<S: State> Storage<S, ()> for HashMapStorage<S> {
 
 fn stringify(str_like: &[u8]) -> &str {
     std::str::from_utf8(str_like).unwrap_or("not utf-8")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::{Deserialize, Serialize};
+    use slog::{o, Discard, Logger};
+
+    use super::HashMapStorage;
+    use crate::storage::{State, Storage};
+
+    /// A minimal state whose `keep` flag stands in for "a game in progress".
+    #[derive(Clone, Serialize, Deserialize)]
+    struct Room {
+        key: Vec<u8>,
+        version: u64,
+        keep: bool,
+    }
+
+    impl State for Room {
+        type Message = String;
+
+        fn key(&self) -> &[u8] {
+            &self.key
+        }
+
+        fn version(&self) -> u64 {
+            self.version
+        }
+
+        fn new_from_key(key: Vec<u8>) -> Self {
+            Room {
+                key,
+                version: 0,
+                keep: false,
+            }
+        }
+
+        fn retain_without_subscribers(&self) -> bool {
+            self.keep
+        }
+    }
+
+    fn storage() -> HashMapStorage<Room> {
+        HashMapStorage::new(Logger::root(Discard, o!()))
+    }
+
+    async fn create(storage: &HashMapStorage<Room>, key: &[u8], keep: bool) {
+        storage
+            .clone()
+            .put(Room {
+                key: key.to_vec(),
+                version: 1,
+                keep,
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_last_unsubscribe_discards_only_states_that_do_not_ask_to_be_kept() {
+        let storage = storage();
+        create(&storage, b"lobby", false).await;
+        create(&storage, b"game", true).await;
+        for key in [&b"lobby"[..], &b"game"[..]] {
+            let _rx = storage.clone().subscribe(key.to_vec(), 1).await.unwrap();
+            storage.clone().unsubscribe(key.to_vec(), 1).await;
+        }
+
+        let keys = storage.clone().get_all_keys().await.unwrap();
+        assert_eq!(keys, vec![b"game".to_vec()]);
+    }
+
+    #[tokio::test]
+    async fn a_state_with_another_subscriber_is_never_discarded() {
+        let storage = storage();
+        create(&storage, b"lobby", false).await;
+        let _first = storage
+            .clone()
+            .subscribe(b"lobby".to_vec(), 1)
+            .await
+            .unwrap();
+        let _second = storage
+            .clone()
+            .subscribe(b"lobby".to_vec(), 2)
+            .await
+            .unwrap();
+        storage.clone().unsubscribe(b"lobby".to_vec(), 1).await;
+
+        assert_eq!(storage.clone().get_all_keys().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn eviction_takes_the_longest_abandoned_state_and_spares_observed_ones() {
+        let storage = storage();
+        // Created in this order, so `old` has been untouched the longest.
+        create(&storage, b"old", true).await;
+        create(&storage, b"new", true).await;
+        create(&storage, b"watched", true).await;
+        let _rx = storage
+            .clone()
+            .subscribe(b"watched".to_vec(), 7)
+            .await
+            .unwrap();
+
+        assert!(storage.clone().evict_oldest_unobserved().await);
+        let mut keys = storage.clone().get_all_keys().await.unwrap();
+        keys.sort();
+        assert_eq!(keys, vec![b"new".to_vec(), b"watched".to_vec()]);
+
+        assert!(storage.clone().evict_oldest_unobserved().await);
+        assert_eq!(
+            storage.clone().get_all_keys().await.unwrap(),
+            vec![b"watched".to_vec()]
+        );
+
+        // Only an observed state is left: nothing may be evicted.
+        assert!(!storage.clone().evict_oldest_unobserved().await);
+        assert_eq!(storage.clone().get_all_keys().await.unwrap().len(), 1);
+    }
 }

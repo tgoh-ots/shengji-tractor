@@ -254,16 +254,8 @@ fn expected_bot_responsibility(
     let state = game.dump_state()?;
 
     // Reset confirmation takes priority, exactly as in `next_bot_action`.
-    if let Some(requester) = state.player_requested_reset() {
-        if let Some(confirmer) = state
-            .propagated()
-            .players()
-            .iter()
-            .map(|p| p.id)
-            .find(|id| *id != requester && bot_for(&state, *id).is_some())
-        {
-            return Ok(Some((confirmer, BotResponsibility::ResetGame)));
-        }
+    if let Some(confirmer) = bot_reset_confirmer(&state) {
+        return Ok(Some((confirmer, BotResponsibility::ResetGame)));
     }
 
     match &state {
@@ -276,6 +268,17 @@ fn expected_bot_responsibility(
                     None => Ok(None),
                 }
             } else if p.bid_decided() {
+                // An Enoch-family bot may FLIP the standing declaration before it
+                // is finalized, and `next_bot_action` checks for that FIRST. This
+                // must check it first too, with the very same function, or the
+                // planner proposes a counter-bid that the re-check below then
+                // refuses (it used to expect only the standing seat's pickup):
+                // the handler dropped the step, re-planned the identical one, and
+                // the hand never left the draw phase. `enoch_flip_bid` only
+                // scores hands — no search — so it is cheap enough to run here.
+                if let Some((flipper, _)) = enoch_flip_bid(p, &state) {
+                    return Ok(Some((flipper, BotResponsibility::CounterBid)));
+                }
                 let responsible = p.next_player()?;
                 match bot_for(&state, responsible) {
                     None => Ok(None),
@@ -388,6 +391,10 @@ enum BotResponsibility {
     ResetGame,
     /// The standing-bid bot finalizes the landlord by picking up the kitty.
     PickUpKitty,
+    /// A bid is already decided, but an Enoch-family bot other than the standing
+    /// bidder will FLIP it with a counter-declaration before it is finalized
+    /// (see [`enoch_flip_bid`]). The seat is the flipping bot.
+    CounterBid,
     /// No bid is decided yet: a seated bot may either DECLARE a trump (place a
     /// bid — legal whether or not a landlord is pinned) or, if the landlord is a
     /// bot and nobody declares, REVEAL the bottom — UNLESS the pinned landlord's
@@ -416,6 +423,7 @@ impl BotResponsibility {
         match self {
             BotResponsibility::ResetGame => matches!(action, Action::ResetGame),
             BotResponsibility::PickUpKitty => matches!(action, Action::PickUpKitty),
+            BotResponsibility::CounterBid => matches!(action, Action::Bid(..)),
             BotResponsibility::DeclareOrReveal => {
                 // A bid, the landlord bot's reveal, or — when the pinned landlord's
                 // level is NoTrump (reveal is illegal there) — its kitty pickup.
@@ -630,6 +638,7 @@ fn is_unpaced_burst_responsibility(state: &GameState, kind: BotResponsibility) -
         // Exchange / Play phases a `Select` is a paceable, possibly-expensive move.
         BotResponsibility::Select => matches!(state, GameState::Draw(_)),
         BotResponsibility::PickUpKitty
+        | BotResponsibility::CounterBid
         | BotResponsibility::DeclareOrReveal
         | BotResponsibility::ResolveExchange
         | BotResponsibility::EndTrick => false,
@@ -962,16 +971,8 @@ fn next_bot_action(
     // spontaneously starts a reset — and it takes priority over normal play so
     // the table returns to the lobby promptly. After it completes the game is
     // back in Initialize, where this function returns `None` (no auto-start).
-    if let Some(requester) = state.player_requested_reset() {
-        if let Some(confirmer) = state
-            .propagated()
-            .players()
-            .iter()
-            .map(|p| p.id)
-            .find(|id| *id != requester && bot_for(&state, *id).is_some())
-        {
-            return Ok(Some((confirmer, Action::ResetGame)));
-        }
+    if let Some(confirmer) = bot_reset_confirmer(&state) {
+        return Ok(Some((confirmer, Action::ResetGame)));
     }
 
     match &state {
@@ -1309,6 +1310,33 @@ fn observed_state(
         // cards are Card::Unknown and the kitty is hidden.
         game.dump_state_for_player(player)
     }
+}
+
+/// The bot seat that should CONFIRM a pending reset request, if any.
+///
+/// A reset needs a second, distinct player to agree. In a room of one human and
+/// bots nobody else can, so a bot confirms on the humans' behalf — otherwise
+/// the request would wait forever.
+///
+/// That courtesy must not extend to a table where ANOTHER human is seated. It
+/// used to: the first bot confirmed any request instantly, so one player (or
+/// an observer who wandered in mid-hand) could throw away everyone's game
+/// before anybody else could object. With a second human at the table the
+/// decision is theirs — they confirm or the requester cancels, exactly as at a
+/// table with no bots.
+fn bot_reset_confirmer(state: &GameState) -> Option<PlayerID> {
+    let requester = state.player_requested_reset()?;
+    let players = state.propagated().players();
+    let another_human_is_seated = players
+        .iter()
+        .any(|p| p.id != requester && bot_for(state, p.id).is_none());
+    if another_human_is_seated {
+        return None;
+    }
+    players
+        .iter()
+        .map(|p| p.id)
+        .find(|id| *id != requester && bot_for(state, *id).is_some())
 }
 
 /// Look up the bot difficulty for the given player id, if it is a registered bot.

@@ -22,7 +22,7 @@ const en: Dict = {
   "app.title.findingFriends": "Finding Friends",
   "app.documentTitle": "Play Tractor / Finding Friends online!",
   "app.welcome":
-    "Welcome! This website helps you play 升级 / Tractor / 找朋友 / Finding Friends with other people online.",
+    "Welcome! This website helps you play Tractor / Finding Friends with other people online.",
   "app.connecting": "Connecting to the server...",
   "app.reconnecting": "Connection lost — reconnecting…",
   "app.reconnectNow": "Reconnect now",

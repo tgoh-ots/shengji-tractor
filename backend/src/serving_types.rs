@@ -36,6 +36,21 @@ impl State for VersionedGame {
             monotonic_id: 0,
         }
     }
+
+    /// A game in progress outlives its last connected player; an untouched
+    /// lobby does not.
+    ///
+    /// Discarding a started game on the final disconnect made a page refresh,
+    /// a locked phone, or a network blip fatal for the most common table (one
+    /// human, three bots): the client's automatic re-join landed in a new empty
+    /// lobby. A lobby has nothing dealt yet, and keeping every abandoned one
+    /// would let anybody fill the room table just by connecting.
+    fn retain_without_subscribers(&self) -> bool {
+        !matches!(
+            self.game,
+            shengji_core::game_state::GameState::Initialize(_)
+        )
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

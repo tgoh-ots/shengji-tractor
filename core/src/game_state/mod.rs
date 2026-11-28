@@ -95,6 +95,14 @@ impl GameState {
 
     pub fn register(&mut self, name: String) -> Result<(PlayerID, Vec<MessageVariant>), Error> {
         if let Ok(pid) = self.player_id(&name) {
+            // Rejoin-by-name hands the caller an EXISTING seat. That is right for
+            // a human coming back, and wrong for a bot: a bot never reconnects,
+            // so anyone typing a bot's display name would be handed its seat —
+            // its redacted view (its whole hand, and the kitty when it is the
+            // exchanger) and the ability to act as it.
+            if self.propagated().is_bot(pid).is_some() {
+                bail!("That name belongs to a bot. Please choose a different name.");
+            }
             return Ok((
                 pid,
                 vec![MessageVariant::JoinedGameAgain {

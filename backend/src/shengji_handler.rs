@@ -246,7 +246,14 @@ async fn handle_user_connected<
     if let Ok(keys) = backend_storage.clone().get_all_keys().await {
         let room_key = room.as_bytes().to_vec();
         let room_exists = keys.contains(&room_key);
-        if !room_exists && keys.len() >= resource_limits.max_total_rooms {
+        // At capacity: reclaim the slot of the longest-abandoned room (a started
+        // game nobody is connected to any more) before turning anyone away.
+        // Abandoned games are kept so a player can come back to them, and this
+        // is what stops that courtesy from ever costing a live player a room.
+        if !room_exists
+            && keys.len() >= resource_limits.max_total_rooms
+            && !backend_storage.clone().evict_oldest_unobserved().await
+        {
             let _ = send_to_user(
                 &tx,
                 &GameMessage::Error(
@@ -288,7 +295,7 @@ async fn handle_user_connected<
         disable_compression,
     ));
 
-    let (player_id, join_span) = register_user(
+    let (player_id, join_span) = match register_user(
         logger.clone(),
         name.clone(),
         ws_id,
@@ -298,7 +305,17 @@ async fn handle_user_connected<
         resource_limits.clone(),
     )
     .await
-    .map_err(|_| anyhow::anyhow!("Failed to register user"))?;
+    {
+        Ok(registered) => registered,
+        Err(()) => {
+            // Never seated: release the subscription taken above instead of
+            // leaving a dead entry in the room's subscriber map.
+            backend_storage
+                .unsubscribe(room.as_bytes().to_vec(), ws_id)
+                .await;
+            return Err(anyhow::anyhow!("Failed to register user"));
+        }
+    };
 
     let logger = logger.new(o!("player_id" => player_id.0));
     info!(logger, "Successfully registered user");
@@ -343,7 +360,20 @@ async fn player_subscribe_task(
     disable_compression: bool,
 ) {
     debug!(logger_, "Subscribed to messages");
-    if let Ok(player_id) = subscribe_player_id_rx.await {
+    let Ok(player_id) = subscribe_player_id_rx.await else {
+        // Registration failed (room full, too many observers, a reserved name).
+        // The reason was published to THIS subscription just before the id
+        // sender was dropped; forward it, or the client is left staring at a
+        // join screen with no explanation while its socket sits half-open.
+        while let Ok(message) = subscription.try_recv() {
+            if matches!(message, GameMessage::Error(_)) {
+                let _ = send_to_user_with_compression(&tx, &message, disable_compression).await;
+            }
+        }
+        debug!(logger_, "Subscription task completed (registration failed)");
+        return;
+    };
+    {
         let logger_ = logger_.new(o!("player_id" => player_id.0));
         debug!(logger_, "Received player ID");
         while let Some(v) = subscription.recv().await {
@@ -524,6 +554,7 @@ async fn run_game_for_player<
                     msg,
                     bot_runtime.clone(),
                     suggestion_allowed,
+                    resource_limits.clone(),
                 )
                 .await
                 {
@@ -564,6 +595,7 @@ async fn handle_user_action<S: Storage<VersionedGame, E> + 'static, E: Send + 's
     msg: UserMessage,
     bot_runtime: BotRuntime,
     suggestion_allowed: bool,
+    resource_limits: Arc<ResourceLimits>,
 ) -> Result<(), E> {
     match msg {
         UserMessage::Beep => {
@@ -769,6 +801,24 @@ async fn handle_user_action<S: Storage<VersionedGame, E> + 'static, E: Send + 's
                 room_name,
                 backend_storage.clone(),
                 move |game, _, _| {
+                    // The per-room caps were only enforced when a socket JOINED.
+                    // These lobby actions grow the same two lists without one, so
+                    // a single connection could seat hundreds of bots; the deal
+                    // then ran thousands of bot draws under the global room lock
+                    // and stalled every room on the server.
+                    match &action {
+                        Action::AddAIPlayer { .. } | Action::MakePlayer(_)
+                            if game.num_players() >= resource_limits.max_players_per_room =>
+                        {
+                            bail!("This room is full (maximum players reached).");
+                        }
+                        Action::MakeObserver(_)
+                            if game.num_observers() >= resource_limits.max_observers_per_room =>
+                        {
+                            bail!("This room has too many observers.");
+                        }
+                        _ => {}
+                    }
                     let broadcasts = game.interact(action, caller, &op_logger)?;
                     Ok(broadcasts
                         .into_iter()
@@ -1155,6 +1205,19 @@ async fn drive_bots_non_blocking<S: Storage<VersionedGame, E> + 'static, E: Send
         match outcome {
             VersionedOperationOutcome::Applied => {}
             VersionedOperationOutcome::Stale => continue,
+            // The room did NOT change, yet the re-check refused the step we just
+            // planned from it. Re-snapshotting would produce the same state and
+            // therefore the same plan, so `continue` here is a tight loop of
+            // snapshot + search + lock until the iteration cap (this is exactly
+            // how a classifier/planner disagreement used to wedge the draw
+            // phase). Stop instead; the next real action re-drives the room.
+            VersionedOperationOutcome::Declined => {
+                error!(
+                    logger,
+                    "Bot step was planned but refused on an unchanged room; stopping the driver"
+                );
+                break;
+            }
             VersionedOperationOutcome::Failed => break,
         }
 

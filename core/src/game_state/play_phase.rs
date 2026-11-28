@@ -1232,7 +1232,12 @@ impl PlayPhase {
             }
         }
         if game_ongoing && self.propagated.hide_played_cards {
-            self.trick.destructively_redact_played_cards();
+            // Everything that has LEFT the table is hidden: the previous trick,
+            // the play history and the running tallies, so nothing (and no bot)
+            // can recall them. The trick that is ON the table stays visible —
+            // it is in plain sight of every player, and a seat that cannot see
+            // what was led cannot follow it. Redacting it too stopped every bot
+            // on its first follow and showed humans a table of card backs.
             if let Some(last) = &mut self.last_trick {
                 last.destructively_redact_played_cards();
             }
@@ -1471,8 +1476,14 @@ mod observation_regression_tests {
         assert!(restored.public_trick_formats()[1].is_some());
     }
 
+    /// With "hide played cards" on, everything that has LEFT the table is
+    /// unrecoverable from an observation — the history, the previous trick, the
+    /// tallies and the inferred voids — while the trick ON the table stays fully
+    /// visible. (It used to be erased as well, which left a follower with no
+    /// format to follow: bots stopped on their first follow and humans saw card
+    /// backs. See `bot::tests::test_hide_played_cards_does_not_blank_the_live_trick`.)
     #[test]
-    fn hidden_play_observation_redacts_every_identity_and_format_path() {
+    fn hidden_play_observation_redacts_completed_tricks_but_not_the_live_one() {
         let c = |number| card(Suit::Clubs, number);
         let (mut play, ids) = play_phase(
             [
@@ -1515,15 +1526,12 @@ mod observation_regression_tests {
         let mut observed = play.clone();
         observed.destructively_redact_for_player(ids[1]);
 
-        for played in observed.trick().played_cards() {
-            assert!(played.cards.iter().all(|card| *card == Card::Unknown));
-            assert!(played
-                .bad_throw_cards
-                .iter()
-                .all(|card| *card == Card::Unknown));
-            assert!(played.attempted_format.is_none());
-        }
-        assert!(observed.trick().trick_format().is_none());
+        // The live trick is exactly what every player can see on the table.
+        assert_eq!(
+            observed.trick().played_cards()[0].cards,
+            play.trick().played_cards()[0].cards
+        );
+        assert!(observed.trick().trick_format().is_some());
 
         for played in observed.public_play_history().iter().flatten() {
             assert!(played.cards.iter().all(|card| *card == Card::Unknown));
@@ -1546,12 +1554,15 @@ mod observation_regression_tests {
         assert_eq!(observed.played_this_hand().get(&Card::Unknown), Some(&8));
         assert!(observed.voids_this_hand().is_empty());
 
-        // The serialized observation must not retain private mapping/format data
-        // through fields for which PlayPhase has no public accessor.
+        // The serialized observation must not retain a COMPLETED trick's
+        // mapping/format data through fields PlayPhase has no public accessor for.
         let serialized = serde_json::to_value(&observed).unwrap();
-        let current = serialized.get("trick").and_then(Value::as_object).unwrap();
-        assert!(current.get("trick_format").unwrap().is_null());
-        assert!(current
+        let previous = serialized
+            .get("last_trick")
+            .and_then(Value::as_object)
+            .unwrap();
+        assert!(previous.get("trick_format").unwrap().is_null());
+        assert!(previous
             .get("played_card_mappings")
             .and_then(Value::as_array)
             .unwrap()

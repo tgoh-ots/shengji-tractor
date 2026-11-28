@@ -115,6 +115,12 @@ impl GameScoringParameters {
         }
     }
 
+    /// Largest step count / dead-zone size [`Self::materialize`] will expand.
+    pub const MAX_STEPS: usize = 1_000;
+    /// Largest per-deck step size [`Self::materialize`] will accept (a deck
+    /// holds 100 points, so anything beyond this is meaningless).
+    pub const MAX_STEP_SIZE_PER_DECK: usize = 10_000;
+
     /// Add or replace the step-size adjustment for one deck count.
     pub fn with_step_adjustment(mut self, num_decks: usize, adjustment: isize) -> Self {
         self.step_adjustments.insert(num_decks, adjustment);
@@ -157,6 +163,18 @@ impl GameScoringParameters {
     pub fn materialize(&self, decks: &[Deck]) -> Result<MaterializedScoringParameters, Error> {
         if self.num_steps_to_non_landlord_turnover == 0 {
             bail!("Landlord team must be able to win")
+        }
+        // Not a rule of the game: a bound on the work one request may ask for.
+        // The loop below allocates one segment per step, and these fields arrive
+        // straight from the network (a lobby setting, or the stateless RPC), so
+        // an absurd step count used to allocate until the process died — taking
+        // every in-memory room with it. No playable configuration comes close:
+        // the default is 2 steps, and a step is at least 5 points.
+        if self.num_steps_to_non_landlord_turnover > Self::MAX_STEPS
+            || self.deadzone_size > Self::MAX_STEPS
+            || self.step_size_per_deck > Self::MAX_STEP_SIZE_PER_DECK
+        {
+            bail!("Scoring parameters are out of range")
         }
 
         let s = self.step_size(decks)? as isize;
@@ -478,6 +496,28 @@ mod tests {
     use super::{compute_level_deltas, BonusLevelPolicy, GameScoreResult, GameScoringParameters};
 
     use crate::deck::Deck;
+
+    /// The step count arrives from the network, and `materialize` allocates one
+    /// segment per step: an absurd value must be refused, not expanded.
+    #[test]
+    fn absurd_scoring_parameters_are_refused_without_being_expanded() {
+        let decks = [Deck::default(), Deck::default()];
+        for (steps, deadzone, truncate) in [
+            (usize::MAX, 1, true),
+            (10_000_000_000, 1, true),
+            (2, usize::MAX, false),
+        ] {
+            let gsp = GameScoringParameters {
+                num_steps_to_non_landlord_turnover: steps,
+                deadzone_size: deadzone,
+                truncate_zero_crossing_window: truncate,
+                ..GameScoringParameters::default()
+            };
+            assert!(gsp.materialize(&decks).is_err());
+        }
+        // The default configuration is unaffected.
+        assert!(GameScoringParameters::default().materialize(&decks).is_ok());
+    }
 
     #[test]
     fn non_landlord_turnover_comes_from_materialized_score_bands() {

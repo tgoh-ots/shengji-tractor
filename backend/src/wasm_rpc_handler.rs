@@ -43,6 +43,11 @@ pub async fn handle_wasm_rpc(Json(request): Json<WasmRpcRequest>) -> impl IntoRe
 /// generous for real traffic while refusing pathological inputs outright.
 const MAX_CARDS_PER_REQUEST: usize = 200;
 
+/// Largest total number of cards, across every seat, in a request's `hands`.
+/// Sixteen seats sharing sixteen decks is 864 cards, so this never refuses a
+/// real table.
+const MAX_HAND_CARDS_PER_REQUEST: usize = 2_000;
+
 /// Largest batch of per-card info lookups. Each is cheap, but the batch is
 /// unbounded work otherwise.
 const MAX_CARD_INFO_BATCH: usize = 512;
@@ -67,6 +72,13 @@ fn validate_request(request: &WasmRpcRequest) -> Result<(), String> {
             Ok(())
         }
     };
+    let check_hands = |n: usize| {
+        if n > MAX_HAND_CARDS_PER_REQUEST {
+            Err(too_many("hands", n, MAX_HAND_CARDS_PER_REQUEST))
+        } else {
+            Ok(())
+        }
+    };
     let check_decks = |n: usize| {
         if n > MAX_DECKS_PER_REQUEST {
             Err(too_many("decks", n, MAX_DECKS_PER_REQUEST))
@@ -76,13 +88,16 @@ fn validate_request(request: &WasmRpcRequest) -> Result<(), String> {
     };
     match request {
         WasmRpcRequest::FindViablePlays(req) => check_cards(req.cards.len()),
-        WasmRpcRequest::CanPlayCards(req) => check_cards(req.cards.len()),
-        WasmRpcRequest::SortAndGroupCards(req) => check_cards(req.cards.len()),
-        WasmRpcRequest::DecomposeTrickFormat(_) | WasmRpcRequest::FindValidBids(_) => {
-            // These read from `hands`, whose size is bounded by the body limit
-            // rather than a single field; nothing further to cap here.
-            Ok(())
+        WasmRpcRequest::CanPlayCards(req) => {
+            check_cards(req.cards.len())?;
+            check_hands(req.hands.total_cards())
         }
+        WasmRpcRequest::SortAndGroupCards(req) => check_cards(req.cards.len()),
+        // `hands` is COUNT-encoded (`{card: n}`), so the body limit does not
+        // bound it: a few bytes can claim billions of cards, which the handlers
+        // then expand into a vector.
+        WasmRpcRequest::DecomposeTrickFormat(req) => check_hands(req.hands.total_cards()),
+        WasmRpcRequest::FindValidBids(req) => check_hands(req.hands.total_cards()),
         WasmRpcRequest::NextThresholdReachable(req) => check_decks(req.decks.len()),
         WasmRpcRequest::ExplainScoring(req) => check_decks(req.decks.len()),
         WasmRpcRequest::ComputeScore(req) => check_decks(req.decks.len()),
@@ -153,7 +168,7 @@ mod tests {
     use shengji_mechanics::{
         deck::Deck,
         trick::TractorRequirements,
-        types::{cards::*, Card, EffectiveSuit, Number, Suit, Trump},
+        types::{cards::*, Card, EffectiveSuit, Number, PlayerID, Suit, Trump},
     };
     use shengji_types::wasm_rpc::*;
 
@@ -184,6 +199,56 @@ mod tests {
         match response.json::<WasmRpcResponse>() {
             WasmRpcResponse::Error { message } => assert!(
                 message.contains("cards too large"),
+                "unexpected error text: {}",
+                message
+            ),
+            other => panic!("expected an Error response, got {:?}", other),
+        }
+    }
+
+    /// `hands` is count-encoded, so a tiny body can claim billions of cards.
+    /// The handlers expand those counts into vectors, so the total must be
+    /// bounded before any of them runs.
+    #[tokio::test]
+    async fn absurd_hand_counts_are_rejected_without_being_expanded() {
+        let server = test_app();
+        // Build a well-formed request, then inflate one count in its JSON form:
+        // the typed API cannot express a hand this large without building it.
+        let mut hands = shengji_mechanics::hands::Hands::new([PlayerID(0)]);
+        hands.add(PlayerID(0), [S_3]).unwrap();
+        let request = WasmRpcRequest::FindValidBids(FindValidBidsRequest {
+            id: PlayerID(0),
+            bids: vec![],
+            hands,
+            players: vec![],
+            landlord: None,
+            epoch: 0,
+            bid_policy: Default::default(),
+            bid_reinforcement_policy: Default::default(),
+            joker_bid_policy: Default::default(),
+            num_decks: 2,
+        });
+        let mut body = serde_json::to_value(&request).unwrap();
+        fn inflate(value: &mut serde_json::Value) -> bool {
+            match value {
+                serde_json::Value::Number(n) if n.as_u64() == Some(1) => {
+                    *value = serde_json::json!(1_000_000_000_000u64);
+                    true
+                }
+                serde_json::Value::Object(map) => map.values_mut().any(inflate),
+                _ => false,
+            }
+        }
+        let hands_json = body
+            .as_object_mut()
+            .and_then(|request| request.get_mut("hands"))
+            .expect("the request serializes its hands at the top level");
+        assert!(inflate(hands_json), "no card count found to inflate");
+        let response = server.post("/api/rpc").json(&body).await;
+        assert_eq!(response.status_code(), 400, "{}", response.text());
+        match response.json::<WasmRpcResponse>() {
+            WasmRpcResponse::Error { message } => assert!(
+                message.contains("hands too large"),
                 "unexpected error text: {}",
                 message
             ),

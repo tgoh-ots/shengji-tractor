@@ -13,6 +13,16 @@ pub trait State: Serialize + DeserializeOwned + Clone + Send {
     /// The version of the state. Changes to state require changes in the
     /// version. The default version number must be zero.
     fn new_from_key(key: Vec<u8>) -> Self;
+
+    /// Whether this state is worth keeping once nobody is subscribed to it.
+    ///
+    /// `false` (the default) discards it the moment the last subscriber leaves.
+    /// `true` keeps it for a returning subscriber: it then lives until
+    /// [`Storage::prune`] reaps it, or until [`Storage::evict_oldest_unobserved`]
+    /// reclaims its slot for a new key.
+    fn retain_without_subscribers(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait]
@@ -67,6 +77,14 @@ pub trait Storage<S: State, E>: Clone + Send {
     ) -> Result<(), E>;
     /// Unsubscribe a given subscriber and remove it from tracking.
     async fn unsubscribe(self, key: Vec<u8>, subscriber_id: usize);
+
+    /// Drop the least-recently-touched state that currently has NO subscribers,
+    /// returning whether one was dropped. Lets a caller that enforces a cap on
+    /// the number of keys reclaim an abandoned slot instead of refusing new
+    /// work. Backends that never retain unobserved state have nothing to evict.
+    async fn evict_oldest_unobserved(self) -> bool {
+        false
+    }
 
     /// This should be called on a regular basis to ensure that we don't leave
     /// stale state in the storage layer.

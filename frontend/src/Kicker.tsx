@@ -34,7 +34,9 @@ const Kicker = (props: IProps): JSX.Element => {
         type="button"
         className="sj-btn !min-h-[40px] !px-3 !py-1 !text-sm"
         onClick={() => {
-          if (selection) {
+          // Compare against null, not truthiness: player id 0 (the room's
+          // first player) is a valid selection.
+          if (selection !== null) {
             props.onKick(selection);
           }
         }}

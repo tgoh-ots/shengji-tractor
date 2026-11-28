@@ -95,10 +95,14 @@ impl Knobs {
             // by the ~1200ms visible pacing (see `search_budget_ms`), so a bigger
             // budget buys strength without lagging chat/UI. More determinized
             // worlds cut the per-decision value variance and a deeper rollout
-            // sharpens the leaf estimate. In practice these positions finish well
-            // under the 2.2s cap (avg ~tens of ms), so the worlds/rollout-depth
-            // bumps — not the wall-clock budget — are what deepen the search; the
-            // budget is the safety ceiling.
+            // sharpens the leaf estimate.
+            //
+            // The wall-clock budget is NOT a rarely-reached ceiling: measured with
+            // `SHENGJI_SEARCH_TRACE=1`, roughly the first two thirds of a hand's
+            // decisions run until the clock stops them (a rollout costs several
+            // milliseconds while hands are large), and only late decisions reach
+            // the world cap early. So rollout speed converts directly into search
+            // depth — see `core/examples/search_bench.rs`.
             BotDifficulty::Expert => Knobs {
                 epsilon: 0.0,
                 temperature: 0.0,
@@ -644,6 +648,100 @@ fn accept_if_legal(p: &PlayPhase, me: PlayerID, cards: Vec<Card>) -> Option<Vec<
     Some(cards)
 }
 
+/// The determinized-search configuration an HONEST search tier (Expert, Enoch,
+/// Grandmaster) uses for one decision.
+///
+/// This is the single place that turns a tier into a search shape, and both
+/// callers go through it: a bot seated at the table (`search_budget_override_ms
+/// = None`, the tier's own budget) and the human-facing "suggest a play" advisor
+/// ([`grandmaster_play`], which passes the suggestion budget). So the advice a
+/// human is given differs from a Grandmaster bot's own move in the time budget
+/// and in nothing else — see `suggestion_uses_the_grandmaster_search_shape`.
+fn honest_search_config(
+    difficulty: BotDifficulty,
+    knobs: Knobs,
+    search_budget_override_ms: Option<u64>,
+    seed: u64,
+) -> SearchConfig {
+    // Enoch shapes BOTH the prior AND the rollout plies with its full-game
+    // playbook; Expert uses the learned-net prior (which itself falls back to
+    // the bare hand-written heuristic if the net can't run). Grandmaster
+    // reuses the Enoch proposal policy but searches deeper: full-hand
+    // rollouts, a wider candidate root, more worlds, and a larger budget.
+    let enoch = matches!(difficulty, BotDifficulty::Enoch);
+    let grandmaster = matches!(difficulty, BotDifficulty::Grandmaster);
+    // Grandmaster deliberately plays a DIFFERENT style from Enoch at equal
+    // strength. Its prior and rollout policy are independently selectable
+    // (`GM_PRIOR` / `GM_ROLLOUT_POLICY`: heuristic | net | enoch). The chosen
+    // identity is: Enoch-playbook PRIOR (so it proposes the same sensible
+    // candidate moves — no naked-joker opens, tractor-first, etc.) but NEUTRAL
+    // plain-heuristic ROLLOUTS for the leaf value. The
+    // effect: Enoch greedily obeys its hand-coded defensive playbook, whereas
+    // Grandmaster commits to whatever its full-hand SIMULATIONS value highest —
+    // a calculation-driven player that will break the playbook's instincts when
+    // the deep rollout disagrees. Self-play (n=1200, paired): statistically
+    // TIED with Enoch on win-rate (~50–52%) — equal strength, different
+    // decisions. The Enoch prior remains the measured stronger proposal set.
+    let prior = if matches!(difficulty, BotDifficulty::Expert) {
+        Policy::Net
+    } else if grandmaster {
+        env_policy("GM_PRIOR", Policy::EnochHeuristic)
+    } else if enoch {
+        Policy::EnochHeuristic
+    } else {
+        Policy::Heuristic
+    };
+    let rollout_policy = if grandmaster {
+        env_policy("GM_ROLLOUT_POLICY", Policy::Heuristic)
+    } else if enoch {
+        Policy::EnochHeuristic
+    } else {
+        Policy::Heuristic
+    };
+    // Grandmaster: `GM_ROLLOUT=0` (its default) means "roll every sampled world
+    // out to the LAST card" (exact terminal points, no truncation bias) — the
+    // single biggest honest lever over Enoch's 12-trick truncated rollouts.
+    let rollout_tricks = if grandmaster && knobs.rollout_tricks == 0 {
+        usize::MAX
+    } else {
+        knobs.rollout_tricks
+    };
+    // Grandmaster is the apex tier and is allowed to *think longer* than the
+    // other tiers (a higher difficulty searches more worlds / deeper). This is
+    // honest — pure extra computation on its own redacted view, never extra
+    // information. `GM_BUDGET_MULT` scales its per-decision wall-clock budget;
+    // the default of 3× is what converts its full-hand-rollout search into a
+    // clear win over Enoch in self-play (Enoch, capped at 144 worlds / 12-trick
+    // rollouts, plateaus and cannot use the extra time). At the production base
+    // (2200ms) that is ~6.6s/decision, run OFF the game lock by the
+    // non-blocking bot driver and masked by the visible pacing, so it never
+    // lags chat/UI; lower `GM_BUDGET_MULT` (or `SHENGJI_BOT_BUDGET_MS`) to trade
+    // strength for speed.
+    let budget_ms = search_budget_override_ms.unwrap_or_else(|| {
+        if grandmaster {
+            (search_budget_ms() as f64 * env_f64("GM_BUDGET_MULT", 3.0)) as u64
+        } else {
+            search_budget_ms()
+        }
+    });
+    SearchConfig {
+        time_budget: Duration::from_millis(budget_ms),
+        require_full_work: false,
+        max_worlds: knobs.search_worlds,
+        max_candidates: knobs.search_candidates.max(1),
+        rollout_tricks,
+        seed,
+        policy: prior,
+        // Rollouts use the cheap heuristic default policy (see the
+        // `rollout_policy` doc on `SearchConfig`) — Enoch keeps the playbook in
+        // its rollouts; Grandmaster deliberately rolls out with the NEUTRAL
+        // heuristic (calculation-driven, decoupled from the playbook's
+        // defensive instincts — see the prior/rollout selection above).
+        rollout_policy,
+        enoch_features: EnochFeatures::empty(),
+    }
+}
+
 /// Choose the cards to play in the current trick for the given difficulty.
 /// Always returns a legal play (falling back to the dumb policy on any failure).
 fn choose_play(
@@ -727,83 +825,7 @@ fn choose_play(
     // degrades to fewer simulations rather than hanging. Both honest tiers read
     // ONLY the redacted view `p`.
     if knobs.search_worlds > 0 {
-        // Enoch shapes BOTH the prior AND the rollout plies with its full-game
-        // playbook; Expert uses the learned-net prior (which itself falls back to
-        // the bare hand-written heuristic if the net can't run). Grandmaster
-        // reuses the Enoch proposal policy but searches deeper: full-hand
-        // rollouts, a wider candidate root, more worlds, and a larger budget.
-        let enoch = matches!(difficulty, BotDifficulty::Enoch);
-        let grandmaster = matches!(difficulty, BotDifficulty::Grandmaster);
-        // Grandmaster deliberately plays a DIFFERENT style from Enoch at equal
-        // strength. Its prior and rollout policy are independently selectable
-        // (`GM_PRIOR` / `GM_ROLLOUT_POLICY`: heuristic | net | enoch). The chosen
-        // identity is: Enoch-playbook PRIOR (so it proposes the same sensible
-        // candidate moves — no naked-joker opens, tractor-first, etc.) but NEUTRAL
-        // plain-heuristic ROLLOUTS for the leaf value. The
-        // effect: Enoch greedily obeys its hand-coded defensive playbook, whereas
-        // Grandmaster commits to whatever its full-hand SIMULATIONS value highest —
-        // a calculation-driven player that will break the playbook's instincts when
-        // the deep rollout disagrees. Self-play (n=1200, paired): statistically
-        // TIED with Enoch on win-rate (~50–52%) — equal strength, different
-        // decisions. The Enoch prior remains the measured stronger proposal set.
-        let prior = if matches!(difficulty, BotDifficulty::Expert) {
-            Policy::Net
-        } else if grandmaster {
-            env_policy("GM_PRIOR", Policy::EnochHeuristic)
-        } else if enoch {
-            Policy::EnochHeuristic
-        } else {
-            Policy::Heuristic
-        };
-        let rollout_policy = if grandmaster {
-            env_policy("GM_ROLLOUT_POLICY", Policy::Heuristic)
-        } else if enoch {
-            Policy::EnochHeuristic
-        } else {
-            Policy::Heuristic
-        };
-        // Grandmaster: `GM_ROLLOUT=0` (its default) means "roll every sampled world
-        // out to the LAST card" (exact terminal points, no truncation bias) — the
-        // single biggest honest lever over Enoch's 12-trick truncated rollouts.
-        let rollout_tricks = if grandmaster && knobs.rollout_tricks == 0 {
-            usize::MAX
-        } else {
-            knobs.rollout_tricks
-        };
-        // Grandmaster is the apex tier and is allowed to *think longer* than the
-        // other tiers (a higher difficulty searches more worlds / deeper). This is
-        // honest — pure extra computation on its own redacted view, never extra
-        // information. `GM_BUDGET_MULT` scales its per-decision wall-clock budget;
-        // the default of 3× is what converts its full-hand-rollout search into a
-        // clear win over Enoch in self-play (Enoch, capped at 144 worlds / 12-trick
-        // rollouts, plateaus and cannot use the extra time). At the production base
-        // (2200ms) that is ~6.6s/decision, run OFF the game lock by the
-        // non-blocking bot driver and masked by the visible pacing, so it never
-        // lags chat/UI; lower `GM_BUDGET_MULT` (or `SHENGJI_BOT_BUDGET_MS`) to trade
-        // strength for speed.
-        let budget_ms = search_budget_override_ms.unwrap_or_else(|| {
-            if grandmaster {
-                (search_budget_ms() as f64 * env_f64("GM_BUDGET_MULT", 3.0)) as u64
-            } else {
-                search_budget_ms()
-            }
-        });
-        let config = SearchConfig {
-            time_budget: Duration::from_millis(budget_ms),
-            require_full_work: false,
-            max_worlds: knobs.search_worlds,
-            max_candidates: knobs.search_candidates.max(1),
-            rollout_tricks,
-            seed: rng.gen(),
-            policy: prior,
-            // Rollouts use the cheap heuristic default policy (see the
-            // `rollout_policy` doc on `SearchConfig`) — Enoch keeps the playbook in
-            // its rollouts; Grandmaster deliberately rolls out with the NEUTRAL
-            // heuristic (calculation-driven, decoupled from the playbook's
-            // defensive instincts — see the prior/rollout selection above).
-            rollout_policy,
-            enoch_features: EnochFeatures::empty(),
-        };
+        let config = honest_search_config(difficulty, knobs, search_budget_override_ms, rng.gen());
         if let Some(cards) = search_play(p, me, config).and_then(|c| accept_if_legal(p, me, c)) {
             return cards;
         }
@@ -949,21 +971,64 @@ fn exchange_action(
     // prevented a bot landlord from ever reaching BeginPlay.
     let num_friends = p.num_friends();
     if num_friends > 0 && !p.friends_selected() {
-        let mut viable = p.valid_friend_selections();
-        viable.sort_by_key(|friend| {
-            std::cmp::Reverse((
-                trump.effective_suit(friend.card) != EffectiveSuit::Trump,
-                heuristics::card_strength(trump, friend.card),
-                std::cmp::Reverse(friend.initial_skip),
-            ))
-        });
-        viable.truncate(num_friends);
-        if viable.len() == num_friends {
-            return Ok(Some(Action::SetFriends(viable)));
+        let held = |card: Card| hand.and_then(|hand| hand.get(&card).copied()).unwrap_or(0);
+        if let Some(friends) =
+            choose_friend_selections(p.valid_friend_selections(), trump, num_friends, held)
+        {
+            return Ok(Some(Action::SetFriends(friends)));
         }
     }
 
     Ok(Some(Action::BeginPlay))
+}
+
+/// Pick the landlord's friend calls (Finding Friends) from the legal selections.
+///
+/// A call names a card and how many plays of it to skip: whoever plays the next
+/// copy after that becomes the friend. The bot wants the strongest non-trump
+/// cards, as before — but it must not name a copy that is sitting in its OWN
+/// hand. It used to call "the first Ace" unconditionally; holding one of those
+/// Aces, it would then lead it, be the first to play the called card, and
+/// claim its own friend slot (the default join policy allows that), leaving it
+/// to play the hand alone.
+///
+/// So for each card the call skips exactly the copies the landlord holds, and
+/// cards it holds none of are preferred, since that call cannot be confused by
+/// who happens to play first. A card it holds every copy of cannot be called at
+/// all. If that leaves too few choices, fall back to the plain strongest-card
+/// ranking rather than failing to call anyone.
+fn choose_friend_selections(
+    viable: Vec<crate::settings::FriendSelection>,
+    trump: Trump,
+    num_friends: usize,
+    held: impl Fn(Card) -> usize,
+) -> Option<Vec<crate::settings::FriendSelection>> {
+    let rank = |friend: &crate::settings::FriendSelection| {
+        std::cmp::Reverse((
+            trump.effective_suit(friend.card) != EffectiveSuit::Trump,
+            heuristics::card_strength(trump, friend.card),
+            std::cmp::Reverse(held(friend.card)),
+            std::cmp::Reverse(friend.initial_skip),
+            // Total order: without this the result depended on the order the
+            // selections happened to be enumerated in.
+            std::cmp::Reverse(friend.card.as_char()),
+        ))
+    };
+    let mut past_own_copies: Vec<_> = viable
+        .iter()
+        .filter(|friend| friend.initial_skip == held(friend.card))
+        .cloned()
+        .collect();
+    let mut chosen = if past_own_copies.len() >= num_friends {
+        past_own_copies.sort_by_key(rank);
+        past_own_copies
+    } else {
+        let mut all = viable;
+        all.sort_by_key(rank);
+        all
+    };
+    chosen.truncate(num_friends);
+    (chosen.len() == num_friends).then_some(chosen)
 }
 
 /// Decide a single kitty-reconciliation step that converges on burying the
@@ -1431,4 +1496,135 @@ fn dumb_follow(p: &PlayPhase, me: PlayerID) -> Option<Vec<Card>> {
     }
 
     Some(play)
+}
+
+#[cfg(test)]
+mod friend_selection_tests {
+    use shengji_mechanics::types::cards::{C_A, D_A, H_A, S_A, S_K};
+    use shengji_mechanics::types::{Card, Number, Suit, Trump};
+
+    use super::choose_friend_selections;
+    use crate::settings::FriendSelection;
+
+    fn trump() -> Trump {
+        Trump::Standard {
+            suit: Suit::Hearts,
+            number: Number::Two,
+        }
+    }
+
+    /// Every card with both of its copies callable (two decks).
+    fn all_calls() -> Vec<FriendSelection> {
+        [S_A, C_A, D_A, H_A, S_K]
+            .into_iter()
+            .flat_map(|card| (0..2).map(move |initial_skip| FriendSelection { card, initial_skip }))
+            .collect()
+    }
+
+    #[test]
+    fn a_call_skips_the_copies_the_landlord_holds() {
+        // Holding one copy of EVERY side-suit Ace: each call must skip it.
+        let held = |card: Card| usize::from([S_A, C_A, D_A].contains(&card));
+        let chosen = choose_friend_selections(all_calls(), trump(), 1, held).unwrap();
+        assert_eq!(chosen.len(), 1);
+        assert!([S_A, C_A, D_A].contains(&chosen[0].card));
+        assert_eq!(
+            chosen[0].initial_skip, 1,
+            "calling the FIRST copy of a card the landlord holds makes it its own friend"
+        );
+    }
+
+    #[test]
+    fn a_card_the_landlord_does_not_hold_is_preferred() {
+        // Holds the Ace of spades and of clubs, but not of diamonds.
+        let held = |card: Card| usize::from([S_A, C_A].contains(&card));
+        let chosen = choose_friend_selections(all_calls(), trump(), 1, held).unwrap();
+        assert_eq!(
+            chosen,
+            vec![FriendSelection {
+                card: D_A,
+                initial_skip: 0
+            }]
+        );
+    }
+
+    #[test]
+    fn a_card_held_in_full_is_never_called() {
+        // Holding BOTH Aces of spades: nobody else can ever play one.
+        let held = |card: Card| if card == S_A { 2 } else { 0 };
+        let chosen = choose_friend_selections(all_calls(), trump(), 2, held).unwrap();
+        assert!(chosen.iter().all(|friend| friend.card != S_A));
+    }
+
+    #[test]
+    fn the_choice_does_not_depend_on_enumeration_order() {
+        let held = |_: Card| 0;
+        let forward = choose_friend_selections(all_calls(), trump(), 2, held).unwrap();
+        let mut reversed = all_calls();
+        reversed.reverse();
+        let backward = choose_friend_selections(reversed, trump(), 2, held).unwrap();
+        assert_eq!(forward, backward);
+    }
+}
+
+#[cfg(test)]
+mod suggestion_tests {
+    use std::time::Duration;
+
+    use super::{honest_search_config, suggest_budget_ms, Knobs, MAX_SUGGEST_BUDGET_MS};
+    use crate::bot::search::Policy;
+    use crate::bot::BotDifficulty;
+
+    /// The "suggest a play" (✨) advisor must think the way the Grandmaster tier
+    /// does. It may be given less TIME — a human is watching a spinner — but the
+    /// search itself must be the same one: same candidate width, same world cap,
+    /// same full-hand rollouts, same prior and rollout policies. If the two ever
+    /// drift apart, the advice silently stops being "what Grandmaster would
+    /// play", which is the feature's entire promise.
+    #[test]
+    fn suggestion_uses_the_grandmaster_search_shape() {
+        let _budget = super::scoped_search_budget_ms(2200);
+        let knobs = Knobs::for_difficulty(BotDifficulty::Grandmaster);
+        let bot = honest_search_config(BotDifficulty::Grandmaster, knobs, None, 7);
+        let advice = honest_search_config(
+            BotDifficulty::Grandmaster,
+            knobs,
+            Some(suggest_budget_ms()),
+            7,
+        );
+
+        // Identical in everything except the time allowed.
+        assert_eq!(advice.max_candidates, bot.max_candidates);
+        assert_eq!(advice.max_worlds, bot.max_worlds);
+        assert_eq!(advice.rollout_tricks, bot.rollout_tricks);
+        assert_eq!(advice.policy, bot.policy);
+        assert_eq!(advice.rollout_policy, bot.rollout_policy);
+        assert_eq!(advice.enoch_features, bot.enoch_features);
+        assert_eq!(advice.require_full_work, bot.require_full_work);
+
+        // ...and that shape IS Grandmaster's: a wide root, a high world cap,
+        // every sampled world rolled out to the last card, the playbook to
+        // PROPOSE moves and the neutral heuristic to value them.
+        assert_eq!(advice.max_candidates, 8);
+        assert_eq!(advice.max_worlds, 400);
+        assert_eq!(advice.rollout_tricks, usize::MAX);
+        assert_eq!(advice.policy, Policy::EnochHeuristic);
+        assert_eq!(advice.rollout_policy, Policy::Heuristic);
+
+        // It is NOT merely the Enoch tier under another name.
+        let enoch = honest_search_config(
+            BotDifficulty::Enoch,
+            Knobs::for_difficulty(BotDifficulty::Enoch),
+            None,
+            7,
+        );
+        assert_ne!(advice.rollout_tricks, enoch.rollout_tricks);
+        assert_ne!(advice.max_worlds, enoch.max_worlds);
+
+        // The one deliberate difference: a human gets the base budget (never
+        // more than the client can wait for), the bot gets Grandmaster's 3x.
+        assert_eq!(advice.time_budget, Duration::from_millis(2200));
+        assert_eq!(bot.time_budget, Duration::from_millis(6600));
+        assert!(advice.time_budget <= Duration::from_millis(MAX_SUGGEST_BUDGET_MS));
+    }
 }

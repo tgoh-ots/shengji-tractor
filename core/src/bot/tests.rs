@@ -4581,18 +4581,14 @@ fn test_human_declines_flip_then_marks_done_finalizes() {
     }
 }
 
-/// Step-1(b) / Step-3(b) regression: the HARDER case. The human declines its flip; an
-/// Enoch bot then FLIPS to a higher bid the human cannot beat, which CLEARS every
-/// "done bidding" flag (re-opening the window) and leaves the human with NO legal bid.
-/// Such a stranded human must NOT be required to click again: with no valid bids it is
-/// treated as IMPLICITLY done, so `all_humans_done_bidding` is satisfied and the game
-/// finalizes on its own. (Before the fix this was the freeze: the flip re-opened the
-/// window, the human had no way to respond, and the deferred driver parked forever.)
-#[test]
-fn test_enoch_flip_strands_human_then_finalizes_without_another_click() {
+/// One human + three Enoch bots, deck fully drawn. `standing_bot` holds a weak
+/// standing bid (S_2 ×1) and `flipping_bot` holds a dominant heart hand (the H_2
+/// pair + a run of hearts), so it wants to FLIP to H_2 ×2. The human holds no
+/// biddable card at all, so it can never respond (and counts as implicitly done).
+///
+/// Returns `(game, host, standing_bot, flipping_bot)`.
+fn enoch_bot_flip_fixture(logger: &Logger) -> (InteractiveGame, PlayerID, PlayerID, PlayerID) {
     use shengji_mechanics::types::cards::{C_3, C_4, H_2, H_3, H_4, H_5, H_6, H_7, H_8, S_2};
-
-    let logger = null_logger();
 
     // One human + three Enoch bots. A bot holds a weak standing bid (S_2 ×1); a
     // DIFFERENT Enoch bot holds a dominant heart hand (the H_2 pair + a run of
@@ -4609,12 +4605,12 @@ fn test_enoch_flip_strands_human_then_finalizes_without_another_click() {
                     difficulty: BotDifficulty::Enoch,
                 },
                 host,
-                &logger,
+                logger,
             )
             .unwrap();
         bot_ids.push(added_bot_id(&msgs));
     }
-    game.interact(Action::StartGame, host, &logger).unwrap();
+    game.interact(Action::StartGame, host, logger).unwrap();
     let standing_bot = bot_ids[0];
     let flipping_bot = bot_ids[1];
 
@@ -4662,7 +4658,22 @@ fn test_enoch_flip_strands_human_then_finalizes_without_another_click() {
         draw["hands"]["hands"] = serde_json::Value::Object(hands_map);
     }
     let patched: GameState = serde_json::from_value(json).expect("patched Draw must deserialize");
-    let mut game = InteractiveGame::new_from_state(patched);
+    let game = InteractiveGame::new_from_state(patched);
+
+    (game, host, standing_bot, flipping_bot)
+}
+
+/// Step-1(b) / Step-3(b) regression: the HARDER case. The human declines its flip; an
+/// Enoch bot then FLIPS to a higher bid the human cannot beat, which CLEARS every
+/// "done bidding" flag (re-opening the window) and leaves the human with NO legal bid.
+/// Such a stranded human must NOT be required to click again: with no valid bids it is
+/// treated as IMPLICITLY done, so `all_humans_done_bidding` is satisfied and the game
+/// finalizes on its own. (Before the fix this was the freeze: the flip re-opened the
+/// window, the human had no way to respond, and the deferred driver parked forever.)
+#[test]
+fn test_enoch_flip_strands_human_then_finalizes_without_another_click() {
+    let logger = null_logger();
+    let (mut game, host, _standing_bot, flipping_bot) = enoch_bot_flip_fixture(&logger);
 
     // Sanity: the human has NO legal bid, so it can never respond to a flip.
     match game.dump_state().unwrap() {
@@ -4738,6 +4749,453 @@ fn test_enoch_flip_strands_human_then_finalizes_without_another_click() {
     panic!(
         "the game never finalized after the Enoch flip stranded the human (the reported freeze)"
     );
+}
+
+/// A human must not be able to take over a bot's seat by joining under the
+/// bot's display name. Rejoin-by-name returns the existing seat, which for a bot
+/// would hand over its private view (its hand, and the kitty when it is the
+/// exchanger) plus the ability to act for it.
+#[test]
+fn test_joining_under_a_bots_name_is_rejected() {
+    let logger = null_logger();
+    let mut game = InteractiveGame::new();
+    let (host, _) = game.register("host".to_string()).unwrap();
+    let msgs = game
+        .interact(
+            Action::AddAIPlayer {
+                difficulty: BotDifficulty::Expert,
+            },
+            host,
+            &logger,
+        )
+        .unwrap();
+    let bot = added_bot_id(&msgs);
+    let bot_name = game
+        .dump_state()
+        .unwrap()
+        .player_name(bot)
+        .unwrap()
+        .to_string();
+
+    let err = game
+        .register(bot_name)
+        .expect_err("joining under a bot's name must not return the bot's seat");
+    assert!(
+        err.to_string().contains("belongs to a bot"),
+        "unexpected error: {err}"
+    );
+
+    // A human rejoining under their OWN name still gets their seat back.
+    let (again, _) = game.register("host".to_string()).unwrap();
+    assert_eq!(again, host);
+}
+
+/// With a SECOND human at the table a bot must leave a reset request alone: it
+/// is that other human's call. A bot used to confirm instantly, so any one
+/// player could throw away everybody's hand before anyone could object.
+#[test]
+fn test_bot_does_not_confirm_a_reset_when_another_human_is_seated() {
+    let logger = null_logger();
+    let mut game = InteractiveGame::new();
+    let (alice, _) = game.register("alice".to_string()).unwrap();
+    let (bob, _) = game.register("bob".to_string()).unwrap();
+    for _ in 0..2 {
+        game.interact(
+            Action::AddAIPlayer {
+                difficulty: BotDifficulty::Easy,
+            },
+            alice,
+            &logger,
+        )
+        .unwrap();
+    }
+    game.interact(Action::StartGame, alice, &logger).unwrap();
+
+    game.interact(Action::ResetGame, alice, &logger).unwrap();
+    assert!(
+        !matches!(
+            next_bot_action(&game, true).unwrap(),
+            Some((_, Action::ResetGame))
+        ),
+        "a bot must not confirm a reset while another human is seated"
+    );
+    advance_bots(&mut game, &logger, false).unwrap();
+    assert!(
+        !matches!(game.dump_state().unwrap(), GameState::Initialize(_)),
+        "the hand was reset without the second human agreeing"
+    );
+
+    // The other human agrees: now it goes through.
+    game.interact(Action::ResetGame, bob, &logger).unwrap();
+    assert!(matches!(
+        game.dump_state().unwrap(),
+        GameState::Initialize(_)
+    ));
+}
+
+/// "Make this bot an observer" removes the bot. It used to leave an observer
+/// nobody controls, which "seat all observers" later put back at the table as a
+/// human seat that could never act.
+#[test]
+fn test_making_a_bot_an_observer_removes_it() {
+    let logger = null_logger();
+    let mut game = InteractiveGame::new();
+    let (host, _) = game.register("host".to_string()).unwrap();
+    let msgs = game
+        .interact(
+            Action::AddAIPlayer {
+                difficulty: BotDifficulty::Easy,
+            },
+            host,
+            &logger,
+        )
+        .unwrap();
+    let bot = added_bot_id(&msgs);
+
+    game.interact(Action::MakeObserver(bot), host, &logger)
+        .unwrap();
+    let state = game.dump_state().unwrap();
+    assert!(state.propagated().is_bot(bot).is_none());
+    assert!(
+        !state.propagated().players().iter().any(|p| p.id == bot),
+        "the bot is still seated"
+    );
+    assert!(
+        !state.propagated().observers().iter().any(|p| p.id == bot),
+        "the bot was left behind as an uncontrolled observer"
+    );
+}
+
+/// "Only the landlord may start" must not lock the table when the landlord is a
+/// bot: bots never start a hand, so nobody could.
+#[test]
+fn test_landlord_only_start_is_not_blocked_by_a_bot_landlord() {
+    use crate::settings::GameStartPolicy;
+
+    let logger = null_logger();
+    let mut game = InteractiveGame::new();
+    let (host, _) = game.register("host".to_string()).unwrap();
+    let mut bots = vec![];
+    for _ in 0..3 {
+        let msgs = game
+            .interact(
+                Action::AddAIPlayer {
+                    difficulty: BotDifficulty::Easy,
+                },
+                host,
+                &logger,
+            )
+            .unwrap();
+        bots.push(added_bot_id(&msgs));
+    }
+    game.interact(
+        Action::SetGameStartPolicy(GameStartPolicy::AllowLandlordOnly),
+        host,
+        &logger,
+    )
+    .unwrap();
+    game.interact(Action::SetLandlord(Some(bots[0])), host, &logger)
+        .unwrap();
+
+    game.interact(Action::StartGame, host, &logger)
+        .expect("a human must be able to start when the landlord is a bot");
+}
+
+/// A custom kitty size is validated against the decks in force when it is set.
+/// Swapping in a shorter special deck afterwards used to leave a kitty larger
+/// than the whole deck, and dealing then underflowed and panicked.
+#[test]
+fn test_special_decks_reset_a_custom_kitty_size() {
+    use shengji_mechanics::deck::Deck;
+    use shengji_mechanics::types::Number;
+
+    let logger = null_logger();
+    let mut game = InteractiveGame::new();
+    let (host, _) = game.register("host".to_string()).unwrap();
+    for _ in 0..3 {
+        game.interact(
+            Action::AddAIPlayer {
+                difficulty: BotDifficulty::Easy,
+            },
+            host,
+            &logger,
+        )
+        .unwrap();
+    }
+    // Valid against the default two full decks (108 cards)...
+    game.interact(Action::SetKittySize(Some(104)), host, &logger)
+        .unwrap();
+    // ...but larger than the 58 cards left once one deck is swapped for an
+    // Ace-only, joker-less special deck.
+    let tiny = Deck {
+        exclude_small_joker: true,
+        exclude_big_joker: true,
+        min: Number::Ace,
+    };
+    game.interact(Action::SetSpecialDecks(vec![tiny]), host, &logger)
+        .unwrap();
+
+    // Must be a clean error or a clean start -- never a panic.
+    let _ = game.interact(Action::StartGame, host, &logger);
+}
+
+/// A seat order that repeats a player must be refused; it used to pass (only
+/// the number of DISTINCT ids was checked) and seat that player twice.
+#[test]
+fn test_reorder_players_rejects_a_repeated_seat() {
+    let logger = null_logger();
+    let mut game = InteractiveGame::new();
+    let (host, _) = game.register("host".to_string()).unwrap();
+    let mut ids = vec![host];
+    for _ in 0..3 {
+        let msgs = game
+            .interact(
+                Action::AddAIPlayer {
+                    difficulty: BotDifficulty::Easy,
+                },
+                host,
+                &logger,
+            )
+            .unwrap();
+        ids.push(added_bot_id(&msgs));
+    }
+    let mut repeated = ids.clone();
+    repeated.push(ids[0]);
+    assert!(game
+        .interact(Action::ReorderPlayers(repeated), host, &logger)
+        .is_err());
+    assert_eq!(game.dump_state().unwrap().propagated().players().len(), 4);
+
+    // A genuine permutation is still accepted.
+    ids.reverse();
+    game.interact(Action::ReorderPlayers(ids), host, &logger)
+        .unwrap();
+}
+
+/// "Hide played cards" hides the cards from the chat log and from the memory
+/// of COMPLETED tricks. It must not blank the trick that is on the table: every
+/// player has to see what was led in order to follow it.
+///
+/// It did blank it — each per-player view had the live trick's cards replaced
+/// with unknowns and its format erased — so a bot asked to follow had no format
+/// to follow, produced an empty play, and the hand stopped on the first trick.
+#[test]
+fn test_hide_played_cards_does_not_blank_the_live_trick() {
+    let logger = null_logger();
+    let _budget = crate::bot::policy::scoped_search_budget_ms(3);
+
+    for difficulty in [BotDifficulty::Easy, BotDifficulty::Enoch] {
+        let mut game = InteractiveGame::new();
+        let (host, _) = game.register("host".to_string()).unwrap();
+        let mut bot_ids = vec![];
+        for _ in 0..4 {
+            let msgs = game
+                .interact(Action::AddAIPlayer { difficulty }, host, &logger)
+                .unwrap();
+            bot_ids.push(added_bot_id(&msgs));
+        }
+        game.interact(Action::SetHidePlayedCards(true), host, &logger)
+            .unwrap();
+        game.interact(Action::MakeObserver(host), host, &logger)
+            .unwrap();
+        game.interact(Action::StartGame, bot_ids[0], &logger)
+            .unwrap();
+
+        // Advance until one card is on the table, then look at a FOLLOWER's view.
+        let mut checked_live_trick = false;
+        for _ in 0..20_000 {
+            if let GameState::Play(p) = game.dump_state().unwrap() {
+                if p.game_finished() {
+                    break;
+                }
+                if let (false, Some(follower)) =
+                    (p.trick().played_cards().is_empty(), p.trick().next_player())
+                {
+                    let GameState::Play(view) = game.dump_state_for_player(follower).unwrap()
+                    else {
+                        unreachable!("the play phase redacts to the play phase")
+                    };
+                    assert!(
+                        view.trick().trick_format().is_some(),
+                        "{difficulty:?}: the follower cannot see the format it must follow"
+                    );
+                    assert!(
+                        view.trick()
+                            .played_cards()
+                            .iter()
+                            .all(|played| !played.cards.contains(&Card::Unknown)),
+                        "{difficulty:?}: the cards on the table are hidden from a player"
+                    );
+                    checked_live_trick = true;
+                }
+            }
+            match next_bot_action(&game, false).unwrap() {
+                Some((bot, action)) => {
+                    game.interact(action, bot, &logger).unwrap_or_else(|e| {
+                        panic!("{difficulty:?}: a bot move was rejected with hidden plays on: {e}")
+                    });
+                }
+                None => break,
+            }
+        }
+        assert!(checked_live_trick, "{difficulty:?}: never reached a follow");
+        match game.dump_state().unwrap() {
+            GameState::Play(p) => assert!(
+                p.game_finished(),
+                "{difficulty:?}: the hand stalled with hidden plays on"
+            ),
+            other => panic!("{difficulty:?}: stopped outside the play phase: {other:?}"),
+        }
+    }
+}
+
+/// Drive the bots the way the PRODUCTION handler does
+/// (`backend::shengji_handler::drive_bots_non_blocking`): cheaply classify the
+/// next work, burst the un-paced steps, and for a paceable step PLAN it from a
+/// snapshot and then APPLY it with the re-check.
+///
+/// The synchronous `advance_bots` driver most tests use never runs that
+/// classify → plan → apply handshake, so it cannot see a disagreement between
+/// the classifier and the planner. In production such a disagreement is a wedge:
+/// the handler drops the rejected step, re-snapshots the unchanged room, plans
+/// the very same step again, and spins.
+///
+/// Returns the number of steps applied, or `Err` describing the first planned
+/// step that the apply half rejected on an unchanged game.
+fn drive_bots_like_production(
+    game: &mut InteractiveGame,
+    logger: &Logger,
+    max_steps: usize,
+) -> Result<usize, String> {
+    let mut applied = 0;
+    for _ in 0..max_steps {
+        match classify_next_bot_work(game, true).unwrap() {
+            NextBotWork::None => return Ok(applied),
+            NextBotWork::Burst => {
+                advance_bots_burst_unpaced(game, logger).unwrap();
+                applied += 1;
+            }
+            NextBotWork::Paceable => {
+                // Plan from a snapshot, exactly like the off-lock worker.
+                let snapshot = InteractiveGame::new_from_state(game.dump_state().unwrap());
+                let Some(step) = plan_next_bot_action(&snapshot, true).unwrap() else {
+                    return Err(
+                        "classified as Paceable but the planner produced no step".to_string()
+                    );
+                };
+                match apply_planned_bot_action(game, &step, true, logger).unwrap() {
+                    Some(_) => applied += 1,
+                    None => {
+                        return Err(format!(
+                            "planned {:?} by {:?} was rejected on an UNCHANGED game",
+                            step.action, step.bot_id
+                        ))
+                    }
+                }
+            }
+        }
+    }
+    Err(format!("still driving after {max_steps} steps"))
+}
+
+/// The Enoch flip must work through the PRODUCTION plan/apply path, not only
+/// through the synchronous test driver.
+///
+/// It did not: once every human was done bidding, the planner proposed the
+/// flipping bot's counter-bid while the cheap classifier still expected the
+/// standing bot's kitty pickup, so the apply half rejected the flip every time.
+/// The handler then re-planned the identical step in a tight loop and the hand
+/// never left the draw phase.
+#[test]
+fn test_enoch_flip_applies_through_the_production_plan_apply_path() {
+    let logger = null_logger();
+    let (mut game, _host, _standing_bot, flipping_bot) = enoch_bot_flip_fixture(&logger);
+
+    let applied = drive_bots_like_production(&mut game, &logger, 200)
+        .expect("the production driver must never plan a step it then refuses to apply");
+    assert!(applied > 0, "the driver made no progress at all");
+
+    // It must have flipped, and then carried the hand out of the draw phase with
+    // the flipping bot as the declarer.
+    match game.dump_state().unwrap() {
+        GameState::Draw(p) => panic!(
+            "the hand is still stuck in Draw (standing bid: {:?})",
+            p.winning_bid()
+        ),
+        GameState::Exchange(p) => assert_eq!(
+            p.landlord(),
+            flipping_bot,
+            "the flipping bot must end up the landlord"
+        ),
+        GameState::Play(p) => assert_eq!(p.landlord(), flipping_bot),
+        GameState::Initialize(_) => panic!("unexpectedly returned to the lobby"),
+    }
+}
+
+/// Whole all-bot hands must complete through the PRODUCTION plan/apply path, for
+/// every phase and rule variant the driver has a special case for. Any state in
+/// which the cheap classifier and the planner disagree surfaces here as a
+/// rejected step (see [`drive_bots_like_production`]) instead of as a room that
+/// silently stops moving in production.
+#[test]
+fn test_production_driver_completes_all_bot_hands() {
+    use crate::settings::{GameModeSettings, KittyTheftPolicy};
+
+    let logger = null_logger();
+    let _budget = crate::bot::policy::scoped_search_budget_ms(3);
+
+    for difficulty in [BotDifficulty::Easy, BotDifficulty::Enoch] {
+        for (label, theft, friends) in [
+            ("tractor", false, false),
+            ("kitty theft", true, false),
+            ("finding friends", false, true),
+        ] {
+            for _deal in 0..3 {
+                let mut game = InteractiveGame::new();
+                let (host, _) = game.register("host".to_string()).unwrap();
+                let mut bot_ids = vec![];
+                for _ in 0..4 {
+                    let msgs = game
+                        .interact(Action::AddAIPlayer { difficulty }, host, &logger)
+                        .unwrap();
+                    bot_ids.push(added_bot_id(&msgs));
+                }
+                if theft {
+                    game.interact(
+                        Action::SetKittyTheftPolicy(KittyTheftPolicy::AllowKittyTheft),
+                        host,
+                        &logger,
+                    )
+                    .unwrap();
+                }
+                if friends {
+                    game.interact(
+                        Action::SetGameMode(GameModeSettings::FindingFriends { num_friends: None }),
+                        host,
+                        &logger,
+                    )
+                    .unwrap();
+                }
+                game.interact(Action::MakeObserver(host), host, &logger)
+                    .unwrap();
+                game.interact(Action::StartGame, bot_ids[0], &logger)
+                    .unwrap();
+
+                drive_bots_like_production(&mut game, &logger, 20_000).unwrap_or_else(|why| {
+                    panic!("{difficulty:?} / {label}: production driver wedged: {why}")
+                });
+                match game.dump_state().unwrap() {
+                    GameState::Play(p) => assert!(
+                        p.game_finished(),
+                        "{difficulty:?} / {label}: the driver stopped mid-hand"
+                    ),
+                    other => panic!(
+                        "{difficulty:?} / {label}: the driver stopped before play finished: {other:?}"
+                    ),
+                }
+            }
+        }
+    }
 }
 
 /// Step-3(c) regression: the NEW "no valid bids => implicitly done" rule must NOT

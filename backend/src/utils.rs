@@ -172,6 +172,11 @@ pub enum VersionedOperationOutcome {
     /// The room changed after the caller took its snapshot.  Nothing was
     /// mutated or published; the caller should take a fresh snapshot.
     Stale,
+    /// The room was still at the expected version, but the operation itself
+    /// declined to act.  Nothing was mutated or published.  Unlike [`Self::Stale`]
+    /// a fresh snapshot would be IDENTICAL, so retrying cannot help: the caller
+    /// must stop rather than re-plan the same step forever.
+    Declined,
     /// Storage or the operation itself failed.  An error was sent to the
     /// initiating subscriber, matching [`execute_operation`].
     Failed,
@@ -206,6 +211,8 @@ where
     let room_name_ = room_name.as_bytes().to_vec();
     let applied = Arc::new(AtomicBool::new(false));
     let applied_in_operation = Arc::clone(&applied);
+    let version_matched = Arc::new(AtomicBool::new(false));
+    let version_matched_in_operation = Arc::clone(&version_matched);
 
     let res = backend_storage
         .clone()
@@ -218,6 +225,7 @@ where
                     // to publish, so this is a genuine stale-result drop.
                     return Ok((versioned_game, vec![]));
                 }
+                version_matched_in_operation.store(true, Ordering::Release);
 
                 let mut game = InteractiveGame::new_from_state(versioned_game.game);
                 let mut associated_websockets = versioned_game.associated_websockets;
@@ -254,6 +262,7 @@ where
 
     match res {
         Ok(_) if applied.load(Ordering::Acquire) => VersionedOperationOutcome::Applied,
+        Ok(_) if version_matched.load(Ordering::Acquire) => VersionedOperationOutcome::Declined,
         Ok(_) => VersionedOperationOutcome::Stale,
         Err(EitherError::E(_)) => {
             let err = GameMessage::Error(format!("Failed to {action_description}"));
@@ -352,7 +361,9 @@ mod tests {
             "test operation",
         )
         .await;
-        assert_eq!(outcome, VersionedOperationOutcome::Stale);
+        // Same no-op, but reported distinctly: the version DID match, so a fresh
+        // snapshot would be identical and the caller must not simply retry.
+        assert_eq!(outcome, VersionedOperationOutcome::Declined);
         assert_eq!(storage.get(b"room".to_vec()).await.unwrap().monotonic_id, 3);
     }
 }

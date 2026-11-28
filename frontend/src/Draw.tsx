@@ -90,7 +90,10 @@ class Draw extends React.Component<IDrawProps, IDrawState> {
       this.drawCard();
     } else {
       if (this.timeout !== null) {
-        clearTimeout(this.timeout);
+        // The id came from the worker-backed timer passed in via props, so it
+        // must be cleared there: the global `clearTimeout` does not know it, and
+        // the armed draw used to fire anyway after auto-draw was switched off.
+        this.props.clearTimeout(this.timeout);
         this.timeout = null;
       }
     }

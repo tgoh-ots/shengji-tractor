@@ -41,8 +41,15 @@ impl InitializePhase {
             bail!("not enough players")
         }
 
+        // "Only the landlord may start" cannot apply to a BOT landlord: bots
+        // never start a hand, so once a bot won the right to be the next
+        // landlord nobody at the table could ever start the next one.
         if self.propagated.game_start_policy == GameStartPolicy::AllowLandlordOnly
-            && self.propagated.landlord.map(|l| l != id).unwrap_or(false)
+            && self
+                .propagated
+                .landlord
+                .map(|l| l != id && self.propagated.is_bot(l).is_none())
+                .unwrap_or(false)
         {
             bail!("Only the landlord can start the game")
         }
@@ -207,6 +214,12 @@ impl InitializePhase {
                 kitty_size
             }
         };
+
+        // Defense in depth: every setter validates the kitty size, but dealing
+        // with a kitty larger than the deck would underflow the slices below.
+        if kitty_size >= deck.len() {
+            bail!("The kitty size is too large for the configured decks")
+        }
 
         let propagated = self.propagated.clone();
 

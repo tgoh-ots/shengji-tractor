@@ -82,10 +82,19 @@ const Play = (props: IProps): JSX.Element => {
     }
   };
 
+  // Bumped whenever an in-flight ✨ suggestion stops being about the position
+  // on screen (we just played). `SuggestPlayButton` drops a reply whose token
+  // no longer matches the one it was requested under.
+  const [suggestionEpoch, setSuggestionEpoch] = React.useState<number>(0);
+
   const playCards = (): void => {
     send({ Action: { PlayCardsWithHint: [selected, grouping[0].grouping] } });
     setSelected([]);
     setGrouping([]);
+    // The server answers a pending suggestion BEFORE it processes this play
+    // (one socket, in order), so its reply would otherwise arrive next and
+    // pre-select cards for the trick we have just played to.
+    setSuggestionEpoch((epoch) => epoch + 1);
   };
 
   const sendEvent = (event: object) => () => send(event);
@@ -500,7 +509,10 @@ const Play = (props: IProps): JSX.Element => {
                   only advises the seat on turn), but unlike the rules helper it
                   works when LEADING too. */}
               {isCurrentPlayerTurn && (
-                <SuggestPlayButton onSuggestion={selectSuggestion} />
+                <SuggestPlayButton
+                  onSuggestion={selectSuggestion}
+                  epoch={suggestionEpoch}
+                />
               )}
             </div>
           ) : null}
@@ -848,15 +860,30 @@ const SUGGESTION_TIMEOUT_MS = 15000;
  */
 const SuggestPlayButton = (props: {
   onSuggestion: (cards: string[]) => void;
+  /**
+   * Changes whenever the position a pending request was made for is no longer
+   * the one on screen (the player went ahead and played). A reply that arrives
+   * under a different epoch than it was requested under is discarded.
+   */
+  epoch: number;
 }): JSX.Element => {
   const { t } = useTranslation();
   const { send } = React.useContext(WebsocketContext);
   const { state, updateState } = React.useContext(AppStateContext);
   const [pending, setPending] = React.useState<boolean>(false);
   const [message, setMessage] = React.useState<string>("");
+  const requestedEpoch = React.useRef<number>(props.epoch);
 
-  const { onSuggestion } = props;
+  const { onSuggestion, epoch } = props;
   const suggestion = state.playSuggestion;
+
+  // The position moved on while we were waiting: stop waiting. The reply is
+  // still on its way and is dropped below (`!pending`).
+  React.useEffect(() => {
+    if (pending && epoch !== requestedEpoch.current) {
+      setPending(false);
+    }
+  }, [epoch, pending]);
 
   React.useEffect(() => {
     if (suggestion === null) {
@@ -864,10 +891,13 @@ const SuggestPlayButton = (props: {
     }
     // Consume the reply so a later render can't re-apply it.
     updateState({ playSuggestion: null });
-    if (!pending) {
-      // We aren't waiting on advice: this reply outlived the turn it was asked
-      // about (e.g. it landed after we'd already played). Applying it now would
-      // select cards for the WRONG position, so drop it.
+    if (!pending || epoch !== requestedEpoch.current) {
+      // We aren't waiting on advice any more: this reply outlived the position
+      // it was asked about (we already played). Applying it now would select
+      // cards for the WRONG position, so drop it. The epoch is compared
+      // directly as well, because the reply and the epoch change can land in
+      // the same render, before the effect above has cleared `pending`.
+      setPending(false);
       return;
     }
     setPending(false);
@@ -910,6 +940,7 @@ const SuggestPlayButton = (props: {
           evt.preventDefault();
           setMessage("");
           setPending(true);
+          requestedEpoch.current = epoch;
           // `slowReply`: the server queues this behind a global CPU slot and then
           // runs a full search, so it can legitimately outlast the socket's
           // 5s-silence watchdog. Our own SUGGESTION_TIMEOUT_MS covers the button.

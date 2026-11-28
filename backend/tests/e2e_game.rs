@@ -861,6 +861,225 @@ async fn e2e_chat_responsive_while_bot_thinks() {
     let _ = socket.close(None).await;
 }
 
+/// Open a socket, join `room_name` as `name` (compression off), and return the
+/// socket WITHOUT consuming any of the server's replies.
+async fn connect_and_join(
+    addr: SocketAddr,
+    room_name: &str,
+    name: &str,
+) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    assert_eq!(room_name.len(), 16, "room name must be exactly 16 chars");
+    let (mut socket, _resp) = tokio_tungstenite::connect_async(format!("ws://{addr}/api"))
+        .await
+        .expect("connect to /api websocket");
+    let join = json!({
+        "room_name": room_name,
+        "name": name,
+        "disable_compression": true,
+    });
+    socket
+        .send(WsMessage::Text(join.to_string()))
+        .await
+        .expect("send JoinRoom");
+    socket
+}
+
+/// Read frames until the next `State`, returning its JSON. Panics if the server
+/// reports an error first or goes quiet.
+async fn next_state<S>(socket: &mut S) -> Value
+where
+    S: StreamExt<Item = Result<WsMessage, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    for _ in 0..200 {
+        match next_json(socket).await {
+            Some(v) => {
+                if let Some(err) = v.get("Error") {
+                    panic!("server returned an error while waiting for a State: {err}");
+                }
+                if let Some(state) = v.get("State").and_then(|s| s.get("state")) {
+                    return state.clone();
+                }
+            }
+            None => break,
+        }
+    }
+    panic!("never received a State");
+}
+
+/// A game in progress must outlive its last connected player.
+///
+/// The storage layer used to delete a room the instant its final socket closed.
+/// For the common table — one human and three bots — that made any page refresh,
+/// phone lock or network blip fatal: the client's automatic re-join landed in a
+/// brand-new empty lobby. It also emptied every room before the host could ever
+/// suspend, which defeated the suspend-on-idle setting in `fly.toml` (its whole
+/// purpose is to keep rooms across an idle period).
+#[tokio::test]
+async fn e2e_started_game_survives_the_last_player_disconnecting() {
+    let _serialized = e2e_guard().await;
+    let addr = spawn_server().await;
+    let room = "e2e_reconnect_rm";
+    let me = "solo-human";
+
+    let mut socket = connect_and_join(addr, room, me).await;
+    let lobby = next_state(&mut socket).await;
+    assert!(
+        lobby.get("Initialize").is_some(),
+        "expected the lobby first"
+    );
+    for _ in 0..3 {
+        send_action(
+            &mut socket,
+            &Action::AddAIPlayer {
+                difficulty: BotDifficulty::Easy,
+            },
+        )
+        .await;
+    }
+    send_action(&mut socket, &Action::StartGame).await;
+
+    // Wait until the hand has genuinely started.
+    let mut started = false;
+    for _ in 0..50 {
+        if next_state(&mut socket).await.get("Initialize").is_none() {
+            started = true;
+            break;
+        }
+    }
+    assert!(started, "the game never left the lobby");
+
+    // The only human leaves (a refresh, a dropped connection, a locked phone).
+    socket.close(None).await.expect("close the socket");
+    drop(socket);
+    // Give the server ample time to process the disconnect before we return.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // ...and comes back under the same name.
+    let mut socket = connect_and_join(addr, room, me).await;
+    let state = next_state(&mut socket).await;
+    assert!(
+        state.get("Initialize").is_none(),
+        "the in-progress game was destroyed when its last player disconnected; \
+         the returning player was dropped into a fresh lobby"
+    );
+    // They must be back in THEIR seat: their own hand is visible again.
+    let phase = state
+        .as_object()
+        .and_then(|o| o.values().next())
+        .expect("a phase object");
+    let players = phase["propagated"]["players"]
+        .as_array()
+        .expect("players array");
+    assert!(
+        players.iter().any(|p| p["name"] == me),
+        "the returning player lost their seat: {players:?}"
+    );
+    let _ = socket.close(None).await;
+}
+
+/// An empty LOBBY, on the other hand, is still discarded immediately: nothing
+/// has been dealt, so there is nothing to lose, and keeping every abandoned
+/// lobby would let anyone fill the room table just by connecting.
+#[tokio::test]
+async fn e2e_abandoned_lobby_is_discarded() {
+    let _serialized = e2e_guard().await;
+    let addr = spawn_server().await;
+    let room = "e2e_lobby_gone__";
+
+    let mut socket = connect_and_join(addr, room, "first").await;
+    let lobby = next_state(&mut socket).await;
+    assert!(lobby.get("Initialize").is_some());
+    send_action(
+        &mut socket,
+        &Action::AddAIPlayer {
+            difficulty: BotDifficulty::Easy,
+        },
+    )
+    .await;
+    // Wait for the bot to appear so we know the lobby really was modified.
+    let mut saw_bot = false;
+    for _ in 0..20 {
+        let state = next_state(&mut socket).await;
+        if state["Initialize"]["propagated"]["players"]
+            .as_array()
+            .is_some_and(|players| players.len() == 2)
+        {
+            saw_bot = true;
+            break;
+        }
+    }
+    assert!(saw_bot, "the bot was never added");
+    socket.close(None).await.expect("close the socket");
+    drop(socket);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let mut socket = connect_and_join(addr, room, "second").await;
+    let state = next_state(&mut socket).await;
+    let players = state["Initialize"]["propagated"]["players"]
+        .as_array()
+        .expect("a fresh lobby");
+    assert_eq!(
+        players.len(),
+        1,
+        "an abandoned lobby should have been discarded, but its players survived: {players:?}"
+    );
+    let _ = socket.close(None).await;
+}
+
+/// Joining under a bot's display name must be refused — and the refusal must
+/// actually reach the client, rather than leaving it on a silent socket.
+#[tokio::test]
+async fn e2e_joining_under_a_bots_name_is_rejected_with_a_visible_error() {
+    let _serialized = e2e_guard().await;
+    let addr = spawn_server().await;
+    let room = "e2e_bot_name_rm_";
+
+    let mut host = connect_and_join(addr, room, "host").await;
+    let _lobby = next_state(&mut host).await;
+    send_action(
+        &mut host,
+        &Action::AddAIPlayer {
+            difficulty: BotDifficulty::Expert,
+        },
+    )
+    .await;
+    let mut bot_name = None;
+    for _ in 0..20 {
+        let state = next_state(&mut host).await;
+        if let Some(players) = state["Initialize"]["propagated"]["players"].as_array() {
+            if let Some(bot) = players.iter().find(|p| p["name"] != "host") {
+                bot_name = bot["name"].as_str().map(str::to_owned);
+                break;
+            }
+        }
+    }
+    let bot_name = bot_name.expect("the bot never appeared in the lobby");
+
+    let mut intruder = connect_and_join(addr, room, &bot_name).await;
+    let mut refusal = None;
+    for _ in 0..20 {
+        match next_json(&mut intruder).await {
+            Some(v) => {
+                assert!(
+                    v.get("State").is_none(),
+                    "a socket joining as {bot_name:?} was sent game state: {v}"
+                );
+                if let Some(err) = v.get("Error") {
+                    refusal = Some(err.to_string());
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+    let refusal = refusal.expect("the refused join produced no visible error");
+    assert!(
+        refusal.contains("belongs to a bot"),
+        "unexpected refusal text: {refusal}"
+    );
+    let _ = host.close(None).await;
+}
+
 /// Regression test for the critical leak fixed in the audit: the
 /// `/full_state.json` route served the fully un-redacted `GameState` (every
 /// player's hand, the kitty, the deck) for every room to any anonymous caller,

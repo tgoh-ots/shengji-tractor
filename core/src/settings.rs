@@ -530,7 +530,10 @@ impl PropagatedState {
 
     pub fn reorder_players(&mut self, order: &[PlayerID]) -> Result<(), Error> {
         let uniq = order.iter().cloned().collect::<HashSet<PlayerID>>();
-        if uniq.len() != self.players.len() {
+        // Both checks are needed: comparing only the number of DISTINCT ids let
+        // an order that repeats a seat (`[a, b, c, d, a]`) through, which then
+        // seated that player twice.
+        if uniq.len() != self.players.len() || order.len() != self.players.len() {
             bail!("Incorrect number of players");
         }
         let mut new_players = Vec::with_capacity(self.players.len());
@@ -603,6 +606,11 @@ impl PropagatedState {
             messages.extend(self.set_num_decks(Some(special_decks.len()))?);
         }
         self.special_decks = special_decks;
+        // A custom kitty size was validated against the PREVIOUS decks. A
+        // shorter special deck can leave it larger than the whole deck, which
+        // underflowed (and panicked) when the hand was dealt. Fall back to the
+        // automatic size, exactly as changing the number of decks does.
+        messages.extend(self.set_kitty_size(None)?);
 
         messages.push(MessageVariant::SpecialDecksSet {
             special_decks: self.special_decks.clone(),
@@ -968,13 +976,19 @@ impl PropagatedState {
     }
 
     pub fn make_observer(&mut self, player_id: PlayerID) -> Result<Vec<MessageVariant>, Error> {
+        // A bot cannot meaningfully observe, so "make this bot an observer"
+        // removes it. It used to be moved to the observer list with its bot
+        // registration dropped, leaving a nameplate nobody controls — which the
+        // next "seat all observers" then put back at the table as a human seat
+        // that could never act.
+        if self.is_bot(player_id).is_some() {
+            return self.remove_player(player_id);
+        }
         if let Some(player) = self.players.iter().find(|p| p.id == player_id).cloned() {
             self.players.retain(|p| p.id != player_id);
             if self.landlord == Some(player_id) {
                 self.landlord = None;
             }
-            // A bot cannot meaningfully be an observer; drop its registration.
-            self.unregister_bot(player_id);
             self.observers.push(player);
             self.num_players_changed()
         } else {
