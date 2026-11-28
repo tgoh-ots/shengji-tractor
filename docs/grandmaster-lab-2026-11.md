@@ -1,6 +1,19 @@
 # Grandmaster lab — can the search be made stronger? (2026-11)
 
-**Short answer.** PENDING_SUMMARY
+**Short answer.** Faster, yes: the search is 1.39× quicker with identical play
+(see [`audit-2026-11-27.md`](audit-2026-11-27.md)), and more search does buy
+better moves. Stronger per unit of search: nothing here is *established*.
+Six ideas were measured at the level of individual decisions. Four are clean
+nulls. Two have small positive estimates that do not clear zero and are being
+re-run on more deals: a corrected belief about what the declarer buried, at 64
+worlds (+0.14), and a more cautious rule for overruling the playbook (+0.09).
+Nothing out-plays Grandmaster.
+
+The more useful result is about the search itself: it is far noisier than the
+repo's documents assume. Run twice on different sampled worlds, a 16-world
+Grandmaster search disagrees with itself on 45% of moves, and at that depth it
+is not measurably better than playing the playbook's first choice without
+searching at all. It earns about half a point per decision by 48 worlds.
 
 This was authorised as a new initiative after the
 [2026-07-11 closure](strategy/four-player-bot-exploration-closure-2026-07-11.md),
@@ -157,7 +170,7 @@ holder; all cards / "power" cards — jokers, trump-rank, aces, kings):
 
 Even with both, more than half the hidden cards are in the wrong hand.
 
-## Finding 2 — correcting the belief: PENDING_F2_TITLE
+## Finding 2 — correcting the belief does nothing at 16 worlds; at 64 it may
 
 | comparison | A − B, points per decision | 95% interval | decisions | choices differ |
 |---|---|---|---|---|
@@ -165,9 +178,32 @@ Even with both, more than half the hidden cards are in the wrong hand.
 | kitty inference vs uniform, 16 worlds (confirmation) | +0.032 | [−0.07, +0.12] | 13,696 | 33.4% |
 | rule-consistent worlds only vs uniform, 16 worlds | −0.014 | [−0.15, +0.13] | 6,833 | 29.3% |
 | kitty + play inference vs uniform, 48 worlds | +0.157 | [−0.18, +0.51] | 2,071 | 41.8% |
-| kitty inference (corrected sampler, paired worlds) vs uniform, 64 worlds | PENDING_KI64 | PENDING_KI64_CI | PENDING_KI64_N | PENDING_KI64_DIFF |
+| kitty inference (corrected sampler, paired worlds) vs uniform, 64 worlds | +0.144 | [−0.04, +0.33] | 2,724 | 28.4% |
+| the same, confirmation on 1,200 further deals | PENDING_KI64B | PENDING_KI64B_CI | PENDING_KI64B_N | PENDING_KI64B_DIFF |
 
-PENDING_F2_BODY
+**At 16 worlds: nothing.** Three belief corrections, the largest run resolving
+±0.1, all sit on zero. The reason is in the controls: a 16-world search re-decides
+45% of its moves on any fresh draw of worlds, so a better *distribution* of
+worlds is buried under the luck of *which* sixteen were drawn. ("Choices differ
+in 33%" for kitty inference is exactly that: the three positions in four where
+the inference applies, times the 45% noise rate.) The first version of this
+document read these nulls as "belief accuracy is not the bottleneck". They do not
+show that. They show it is not the bottleneck *at 16 worlds*, where nothing about
+the worlds can be.
+
+**At 48–64 worlds: perhaps.** Both runs at higher depth come out positive by
+about the same amount — +0.16 (kitty and play inference, 48 worlds, first
+sampler) and +0.14 (kitty inference alone, 64 worlds, corrected sampler and
+paired worlds) — and neither excludes zero. Pooled they are +0.15 ± 0.16 (95%), which
+is not a result, and by the standard set above (an interval that only just
+clears zero means run more deals) would not be one even if it were slightly
+tighter. If the confirmation holds, the effect is about half of what tripling
+the search buys, for a sampler that costs well under a millisecond per world.
+
+Two cautions before anyone turns it on. The model is exact for a bot kitty-holder
+and a guess for a human one, and a wrong guess is worse than no model (Finding
+1); a first deployment should apply it only when the kitty-holder is a bot. And
+every number here is bot-against-bot under one burial rule.
 
 ## Finding 3 — play-based inference is sound, weak and expensive
 
@@ -222,7 +258,9 @@ simulation cost mid-hand and most of it late, multiplied by the batch.
 | sequential halving vs flat allocation, equal work | +0.019 | [−0.07, +0.10] | 13,655 | 20.9% |
 | evidence gate (1 standard error) vs prior blend | +0.093 | [−0.06, +0.24] | 4,088 | 21.3% |
 | evidence gate (2 standard errors) vs prior blend | +0.041 | [−0.18, +0.27] | 4,088 | 37.3% |
-| evidence gate (1 standard error) vs prior blend, 48 worlds | PENDING_GATE48 | PENDING_GATE48_CI | PENDING_GATE48_N | PENDING_GATE48_DIFF |
+| evidence gate (1 standard error) vs prior blend, 48 worlds | +0.094 | [−0.12, +0.30] | 1,377 | 19.2% |
+| evidence gate (1 standard error), confirmation, playbook oracle | PENDING_GATEB | PENDING_GATEB_CI | PENDING_GATEB_N | PENDING_GATEB_DIFF |
+| the same choices, neutral oracle | PENDING_GATEH | PENDING_GATEH_CI | PENDING_GATEH_N | PENDING_GATEH_DIFF |
 
 * **Rollout policy:** no evidence either way; the answer flips with the oracle,
   which is the instrument's limit, not a finding about the policy.
@@ -240,8 +278,13 @@ simulation cost mid-hand and most of it late, multiplied by the batch.
   playbook's first choice unless another candidate beats it *on the same worlds*
   by more than a set number of standard errors — evidence in proportion to the
   noise actually observed. Both arms run identical rollouts and differ only in
-  the last line, so this is the most tightly paired comparison here.
-  PENDING_GATE_BODY
+  the last line, so this is the most tightly paired comparison here. At one
+  standard error it comes out +0.09 at both 16 and 48 worlds, neither clear of
+  zero; at two it is indistinguishable from the blend. A positive estimate is
+  what the playbook oracle would produce for *any* rule that plays the playbook's
+  move more often (it scored the 16-world search +0.13 over the playbook where
+  the neutral oracle scored it +0.33), so the confirmation is being run under
+  both oracles: PENDING_GATE_CONFIRM
 
 ## What the review changed
 
@@ -277,7 +320,32 @@ and card conservation in every sampled world.
 
 ## What this rules in and out
 
-PENDING_CONCLUSIONS
+* **More search is the one lever that is established**, and only in the range
+  measured: no search → 16 worlds → 48 worlds is worth roughly +0.1, then +0.3.
+  What the audit's 1.39× speed-up buys at production depth (about 30 worlds on an
+  opening lead for ✨, about 90 for a Grandmaster bot, the 400 cap late in the
+  hand) was not measured, and returns must diminish. There is more speed to
+  have: the profile is now dominated by allocation and hashing, which a dense
+  card-indexed representation would remove.
+* **Low-depth search is noise around the playbook.** Any decision made on a
+  couple of dozen worlds — the ✨ advisor's opening leads, anything on a loaded
+  machine — is close to a coin-flip among the playbook's top candidates. That
+  argues for giving ✨ the 3.5 s it is allowed (`SHENGJI_SUGGEST_BUDGET_MS`) if
+  the wait is acceptable, and against reading much into any single suggestion.
+* **Where the work goes at the root does not matter**: a wider candidate list
+  and sequential halving are both clean nulls.
+* **Belief accuracy is open, not closed.** It cannot matter at 16 worlds and may
+  matter at 64. The confirmation run decides whether kitty inference is the
+  first measured improvement to the search or a seventh null.
+* **The +0.95 between honest and perfect-information play is not headroom an
+  honest search can claim.** How much of it a perfect posterior would recover is
+  unknown. Reaching for it means a sampler that can actually move through the
+  posterior — MCMC over card swaps with an incremental likelihood — rather than
+  resampling a handful of draws, and Finding 3 says the playbook's choices carry
+  little information to sample from.
+* **Nothing here out-plays Grandmaster.** The honest tiers still share one
+  heuristic space; a different algorithm would need a different source of
+  knowledge, and the July program's learned-value attempts were adverse.
 
 ## Reproducing
 
