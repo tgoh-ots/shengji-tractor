@@ -9,6 +9,12 @@ use tokio::sync::{mpsc, Mutex};
 
 use crate::storage::{State, Storage};
 
+/// The most states that may be kept with no subscriber at all (see
+/// [`State::retain_without_subscribers`]). Beyond this the longest-abandoned
+/// ones are dropped, so memory held on behalf of people who have left is
+/// bounded no matter how many keys the caller allows.
+const MAX_UNOBSERVED_STATES: usize = 128;
+
 #[allow(clippy::type_complexity)]
 pub struct HashMapStorage<S: State> {
     logger: Logger,
@@ -193,6 +199,23 @@ impl<S: State> Storage<S, ()> for HashMapStorage<S> {
                 Some((state, touched)) if state.retain_without_subscribers() => {
                     info!(self.logger, "Retaining unobserved state"; "key" => stringify(&key), "subscriber_id" => subscriber_id);
                     *touched = Instant::now();
+                    // Observed states are bounded by the number of live
+                    // subscribers; unobserved ones are not, so bound them here.
+                    // Otherwise retention would let the map grow to whatever
+                    // the caller's key cap allows, all of it held in memory.
+                    let mut unobserved: Vec<(Instant, Vec<u8>)> = m
+                        .iter()
+                        .filter(|(k, _)| s.get(*k).map(|ss| ss.is_empty()).unwrap_or(true))
+                        .map(|(k, (_, t))| (*t, k.to_vec()))
+                        .collect();
+                    if unobserved.len() > MAX_UNOBSERVED_STATES {
+                        unobserved.sort();
+                        let excess = unobserved.len() - MAX_UNOBSERVED_STATES;
+                        for (_, stale) in unobserved.into_iter().take(excess) {
+                            info!(self.logger, "Evicting oldest unobserved state"; "key" => stringify(&stale));
+                            m.remove(&stale);
+                        }
+                    }
                 }
                 _ => {
                     info!(self.logger, "Cleaning up state"; "key" => stringify(&key), "subscriber_id" => subscriber_id);
@@ -334,6 +357,24 @@ mod tests {
 
         let keys = storage.clone().get_all_keys().await.unwrap();
         assert_eq!(keys, vec![b"game".to_vec()]);
+    }
+
+    #[tokio::test]
+    async fn unobserved_states_are_bounded_oldest_first() {
+        let storage = storage();
+        let total = super::MAX_UNOBSERVED_STATES + 5;
+        for index in 0..total {
+            let key = format!("game-{index:04}").into_bytes();
+            create(&storage, &key, true).await;
+            let _rx = storage.clone().subscribe(key.clone(), index).await.unwrap();
+            storage.clone().unsubscribe(key, index).await;
+        }
+
+        let mut keys = storage.clone().get_all_keys().await.unwrap();
+        keys.sort();
+        assert_eq!(keys.len(), super::MAX_UNOBSERVED_STATES);
+        // The five that were abandoned first are the ones that went.
+        assert_eq!(keys[0], b"game-0005".to_vec());
     }
 
     #[tokio::test]
