@@ -14,7 +14,9 @@
 //!
 //! Every search here runs at FIXED WORK (a set number of sampled worlds and a
 //! deadline that never binds), so results do not depend on machine load and two
-//! arms can be compared in one process.
+//! arms can be compared in one process. The one exception is an arm given a
+//! clock (`t=<ms>`): that reproduces the production shape — the clock binds —
+//! and is only meaningful on an otherwise idle machine.
 //!
 //! Usage:
 //!   gm_lab calib  <deals> <seed> [worlds-per-observer] [features]
@@ -32,7 +34,8 @@
 //! rollouts, 6 candidates), and — for `regret` only — `omni`, the `gm` search run
 //! on the TRUE deal as a value-of-information yardstick. Keys: `w` worlds,
 //! `c` candidates, `r` rollout tricks (0 = whole hand), `rp` rollout policy
-//! (`heuristic`|`enoch`), `f` Enoch feature names joined with `+`.
+//! (`heuristic`|`enoch`), `f` Enoch feature names joined with `+`, `t` a clock
+//! in milliseconds INSTEAD of a fixed world count.
 
 use std::collections::HashMap;
 use std::env;
@@ -82,6 +85,7 @@ fn parse_arm(spec: &str) -> Arm {
         other => panic!("unknown arm shape {other:?}; use gm, enoch or omni"),
     };
     let mut worlds = 16usize;
+    let mut clock_ms: Option<u64> = None;
     let mut features = EnochFeatures::empty();
     for option in options.split(',').filter(|o| !o.is_empty()) {
         let (key, value) = option
@@ -90,6 +94,7 @@ fn parse_arm(spec: &str) -> Arm {
         match key {
             "w" => worlds = value.parse().expect("w=<worlds>"),
             "c" => max_candidates = value.parse().expect("c=<candidates>"),
+            "t" => clock_ms = Some(value.parse().expect("t=<milliseconds>")),
             "r" => {
                 let tricks: usize = value.parse().expect("r=<rollout tricks>");
                 rollout_tricks = if tricks == 0 { usize::MAX } else { tricks };
@@ -113,11 +118,15 @@ fn parse_arm(spec: &str) -> Arm {
         sees_true_deal: shape == "omni",
         config: SearchConfig {
             // Generous on purpose: the fixed world count must bind, never the
-            // clock, or the comparison would depend on machine load.
-            time_budget: Duration::from_secs(600),
-            require_full_work: true,
+            // clock, or the comparison would depend on machine load. `t=<ms>`
+            // opts into the production shape instead — the clock binds, up to
+            // the tier's world cap — for changes whose point is how they spend
+            // a clock; such a run is only meaningful on an otherwise idle
+            // machine, with both arms in the same process.
+            time_budget: Duration::from_millis(clock_ms.unwrap_or(600_000)),
+            require_full_work: clock_ms.is_none(),
             max_candidates,
-            max_worlds: worlds,
+            max_worlds: if clock_ms.is_some() { 400 } else { worlds },
             rollout_tricks,
             seed: 0,
             policy,

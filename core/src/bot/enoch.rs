@@ -37,8 +37,13 @@ impl EnochFeatures {
     /// Prefer sampled worlds that explain how the other seats have played so
     /// far. See [`crate::bot::inference`].
     pub const PLAY_INFERENCE: Self = Self(1 << 16);
+    /// Spend the root search's rollouts by sequential halving — every candidate
+    /// on the first worlds, then only the better half, then the better half of
+    /// those — instead of every candidate on every world. Same total work. See
+    /// `search::halving_rounds`.
+    pub const SEQUENTIAL_HALVING: Self = Self(1 << 17);
 
-    pub const ALL: Self = Self((1 << 17) - 1);
+    pub const ALL: Self = Self((1 << 18) - 1);
     /// Features that change the admissible hidden-world distribution. Search
     /// must route every one of these through the feature-aware determinizer;
     /// otherwise an apparently enabled ablation would silently sample the
@@ -109,7 +114,7 @@ impl EnochFeatures {
             .find_map(|(candidate, feature)| (*candidate == name).then_some(*feature))
     }
 
-    const DEFINITIONS: [(&'static str, Self); 17] = [
+    const DEFINITIONS: [(&'static str, Self); 18] = [
         ("bid-ownership", Self::BID_OWNERSHIP),
         ("compound-follow", Self::COMPOUND_FOLLOW),
         ("failed-throw-witness", Self::FAILED_THROW_WITNESS),
@@ -127,6 +132,7 @@ impl EnochFeatures {
         ("uncertain-throws", Self::UNCERTAIN_THROWS),
         ("kitty-inference", Self::KITTY_INFERENCE),
         ("play-inference", Self::PLAY_INFERENCE),
+        ("sequential-halving", Self::SEQUENTIAL_HALVING),
     ];
 }
 

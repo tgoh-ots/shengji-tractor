@@ -192,6 +192,20 @@ fn progressive_pool_limit(config: &SearchConfig, available: usize) -> usize {
     largest_evaluated.min(pool_cap)
 }
 
+/// How many elimination rounds sequential halving runs over `candidates` root
+/// candidates: the set is halved (rounding up, never below two) after each round
+/// but the last, and every round gets an equal share of the budget. Fewer than
+/// three candidates leaves nothing to eliminate.
+fn halving_rounds(candidates: usize) -> usize {
+    let mut rounds = 1;
+    let mut active = candidates;
+    while active > 2 {
+        active = active.div_ceil(2);
+        rounds += 1;
+    }
+    rounds
+}
+
 fn root_candidate_limit(config: &SearchConfig, available: usize) -> usize {
     progressive_pool_limit(config, available)
 }
@@ -1140,8 +1154,24 @@ fn search_play_impl(
     let mut paired_worlds_done = 0usize;
     let mut candidate_evaluations = 0usize;
 
+    // Sequential halving (opt-in): the candidates still in the running, and how
+    // many elimination rounds remain. `survivors` stays the full set otherwise.
+    let halving = config
+        .enoch_features
+        .contains(EnochFeatures::SEQUENTIAL_HALVING)
+        && !config
+            .enoch_features
+            .contains(EnochFeatures::PROGRESSIVE_ADMISSION);
+    let total_rounds = if halving {
+        halving_rounds(candidates.len())
+    } else {
+        1
+    };
+    let mut rounds_done = 0usize;
+    let mut survivors = (0..candidates.len()).collect::<Vec<_>>();
+
     while candidate_evaluations < candidate_work_budget
-        && (config.require_full_work || worlds_attempted < config.max_worlds)
+        && (config.require_full_work || halving || worlds_attempted < config.max_worlds)
     {
         if Instant::now() >= decision_deadline {
             break;
@@ -1168,11 +1198,20 @@ fn search_play_impl(
                 paired_worlds_done,
             )
         } else {
-            candidates.len()
+            survivors.len()
         };
         let remaining_work = candidate_work_budget - candidate_evaluations;
         let round_work = active_count.min(remaining_work);
-        let mut candidate_indices = (0..active_count).collect::<Vec<_>>();
+        if halving && round_work < active_count {
+            // Leave a remainder smaller than one paired world unspent: giving it
+            // to some finalists and not others would unpair the final comparison.
+            break;
+        }
+        let mut candidate_indices = if halving {
+            survivors.clone()
+        } else {
+            (0..active_count).collect::<Vec<_>>()
+        };
         if round_work < active_count {
             // Spend the exact fixed-work remainder on the least-sampled active
             // candidates. The stable index tie-break is part of the protocol.
@@ -1210,6 +1249,30 @@ fn search_play_impl(
         }
         candidate_evaluations += candidate_indices.len();
         paired_worlds_done += 1;
+
+        // Sequential halving: once this round's share of the budget is spent —
+        // of the work, or of the clock when the clock is what binds — keep the
+        // better half. Every survivor has seen exactly the same worlds, so the
+        // comparison stays paired. Ties keep the playbook's earlier candidate.
+        if rounds_done + 1 < total_rounds && survivors.len() > 2 {
+            let share = (rounds_done + 1) as f64 / total_rounds as f64;
+            let work_spent = candidate_evaluations as f64 / candidate_work_budget.max(1) as f64;
+            let clock_spent = if config.require_full_work {
+                0.0
+            } else {
+                start.elapsed().as_secs_f64() / config.time_budget.as_secs_f64().max(1e-9)
+            };
+            if work_spent.max(clock_spent) >= share {
+                let keep = survivors.len().div_ceil(2).max(2);
+                survivors.sort_by(|&a, &b| {
+                    let mean = |idx: usize| totals[idx] / f64::from(counts[idx].max(1));
+                    mean(b).total_cmp(&mean(a)).then(a.cmp(&b))
+                });
+                survivors.truncate(keep);
+                survivors.sort_unstable();
+                rounds_done += 1;
+            }
+        }
     }
 
     if search_trace_enabled() {
@@ -1249,12 +1312,22 @@ fn search_play_impl(
             Some(SearchFailureReason::NoCompletedWorlds),
         );
     }
-    if !config
-        .enoch_features
-        .contains(EnochFeatures::PROGRESSIVE_ADMISSION)
+    if !halving
+        && !config
+            .enoch_features
+            .contains(EnochFeatures::PROGRESSIVE_ADMISSION)
     {
         debug_assert!(counts.windows(2).all(|pair| pair[0] == pair[1]));
     }
+    // An eliminated candidate keeps its (shorter) average for the normalisation
+    // below but can no longer be chosen.
+    let eligible = {
+        let mut eligible = vec![false; candidates.len()];
+        for &idx in &survivors {
+            eligible[idx] = true;
+        }
+        eligible
+    };
     let avgs: Vec<f64> = totals
         .iter()
         .zip(&counts)
@@ -1296,7 +1369,7 @@ fn search_play_impl(
         let mut bi = 0;
         let mut best = f64::NEG_INFINITY;
         for idx in 0..candidates.len() {
-            if counts[idx] == 0 {
+            if counts[idx] == 0 || !eligible[idx] {
                 continue;
             }
             let combined = norm_avg[idx] + LAMBDA * norm_heur[idx];
@@ -1314,7 +1387,7 @@ fn search_play_impl(
                 let weight = q_blend_weight();
                 let combined: Vec<f64> = (0..candidates.len())
                     .map(|idx| {
-                        if counts[idx] == 0 {
+                        if counts[idx] == 0 || !eligible[idx] {
                             f64::NEG_INFINITY
                         } else {
                             (1.0 - weight) * search_norm[idx] + weight * q_norm[idx]
@@ -1328,7 +1401,7 @@ fn search_play_impl(
                     .into_iter()
                     .enumerate()
                     .map(|(idx, value)| {
-                        if counts[idx] == 0 {
+                        if counts[idx] == 0 || !eligible[idx] {
                             f64::NEG_INFINITY
                         } else {
                             value
@@ -1337,12 +1410,27 @@ fn search_play_impl(
                     .collect::<Vec<_>>();
                 argmax_earliest(&masked)
             }
-            _ => argmax_earliest(&estimates),
+            _ => argmax_earliest(
+                &estimates
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, &value)| {
+                        if eligible[idx] {
+                            value
+                        } else {
+                            f64::NEG_INFINITY
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+            ),
         }
     } else {
         let mut bi = 0;
         let mut best = f64::NEG_INFINITY;
         for (idx, &avg) in estimates.iter().enumerate() {
+            if !eligible[idx] {
+                continue;
+            }
             if avg > best {
                 best = avg;
                 bi = idx;
@@ -2539,7 +2627,7 @@ mod tests {
 
     use super::{
         adaptive_fraction_from_signals, canonicalize_ranked_candidates, evaluate_candidate,
-        explicit_terminal_level_domain, force_late_ruff_terminal,
+        explicit_terminal_level_domain, force_late_ruff_terminal, halving_rounds,
         late_ruff_shape_candidate_with_flags, max_public_hand_size, normalized_entropy,
         oriented_level_utility, progressive_active_count, ranked_candidates,
         ranked_candidates_perfect_information, remove_known_failed_throws, risk_adjusted_value,
@@ -3204,6 +3292,83 @@ mod tests {
             .per_candidate_evaluations
             .iter()
             .all(|count| *count > 0));
+    }
+
+    #[test]
+    fn halving_rounds_never_eliminate_below_two_candidates() {
+        assert_eq!(halving_rounds(1), 1);
+        assert_eq!(halving_rounds(2), 1);
+        assert_eq!(halving_rounds(3), 2);
+        assert_eq!(halving_rounds(4), 2);
+        assert_eq!(halving_rounds(5), 3);
+        assert_eq!(halving_rounds(8), 3);
+        assert_eq!(halving_rounds(12), 4);
+    }
+
+    #[test]
+    fn sequential_halving_spends_the_same_work_on_fewer_candidates() {
+        let (play, ids) = complete_one_deck_position_with_tied_root_prior();
+        let flat = SearchConfig {
+            time_budget: Duration::from_secs(10),
+            require_full_work: true,
+            max_candidates: 5,
+            max_worlds: 12,
+            rollout_tricks: 0,
+            seed: 0x5eed_2026_1128,
+            policy: Policy::Heuristic,
+            rollout_policy: Policy::Heuristic,
+            enoch_features: EnochFeatures::empty(),
+        };
+        let halving = SearchConfig {
+            enoch_features: EnochFeatures::SEQUENTIAL_HALVING,
+            ..flat
+        };
+        let ranked = ranked_candidates(&play, ids[0], flat.policy, flat.enoch_features);
+        assert!(ranked.len() >= flat.max_candidates);
+
+        let flat_report = search_play_strict_with_report(&play, ids[0], flat);
+        let report = search_play_strict_with_report(&play, ids[0], halving);
+        assert_eq!(report.telemetry.failure, None);
+
+        // The control arm's work, less at most a remainder too small to give
+        // both finalists another world.
+        assert_eq!(
+            report.telemetry.candidate_work_budget,
+            flat_report.telemetry.candidate_work_budget
+        );
+        assert!(report.telemetry.candidate_evaluations <= report.telemetry.candidate_work_budget);
+        assert!(
+            report.telemetry.candidate_work_budget - report.telemetry.candidate_evaluations < 2
+        );
+        assert_eq!(flat_report.telemetry.per_candidate_evaluations, [12; 5]);
+
+        // Five candidates → three → two: every candidate is sampled, the two
+        // finalists share the deepest count, and they get more worlds than the
+        // flat search gave anyone.
+        let counts = &report.telemetry.per_candidate_evaluations;
+        assert_eq!(counts.len(), 5);
+        assert!(counts.iter().all(|count| *count > 0));
+        let deepest = *counts.iter().max().unwrap();
+        assert!(deepest > 12);
+        assert_eq!(counts.iter().filter(|count| **count == deepest).count(), 2);
+        let mut levels = counts.clone();
+        levels.sort_unstable();
+        levels.dedup();
+        assert_eq!(levels.len(), 3);
+
+        // Only a finalist can be chosen.
+        let chosen = report.cards.expect("a play");
+        let chosen_index = ranked
+            .iter()
+            .take(flat.max_candidates)
+            .position(|candidate| candidate.cards == chosen)
+            .expect("the choice is a root candidate");
+        assert_eq!(counts[chosen_index], deepest);
+
+        // Deterministic at fixed work.
+        let repeated = search_play_strict_with_report(&play, ids[0], halving);
+        assert_eq!(repeated.cards, Some(chosen));
+        assert_eq!(repeated.telemetry.per_candidate_evaluations, *counts);
     }
 
     #[test]
