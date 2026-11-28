@@ -135,7 +135,10 @@ const ProgressBar = (props: IProps): JSX.Element => {
               style={{ backgroundColor: landlordColor }}
             />
             <span>
-              {landlordLabel}: {landlordMarker}
+              {/* The points this side has WON. `landlordMarker` is where its
+                  marker sits on the track (it counts down from the top), which
+                  read as "200pts" for a side that had won nothing. */}
+              {landlordLabel}: {landlordPoints}
               {t("term.fenUnit")}
             </span>
           </span>
