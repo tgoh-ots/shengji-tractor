@@ -1056,6 +1056,45 @@ async fn e2e_lobby_with_bots_survives_the_last_player_disconnecting() {
     let _ = socket.close(None).await;
 }
 
+/// A join the server refuses BEFORE the room is entered must be answered in the
+/// encoding the client asked for. A client without wasm cannot decompress and
+/// says so in its handshake; it used to get a compressed error it could not
+/// read, so a refused join showed nothing at all.
+#[tokio::test]
+async fn e2e_a_refused_join_is_readable_by_a_client_that_cannot_decompress() {
+    let _serialized = e2e_guard().await;
+    let addr = spawn_server().await;
+
+    let (mut socket, _resp) = tokio_tungstenite::connect_async(format!("ws://{addr}/api"))
+        .await
+        .expect("connect to /api websocket");
+    // Too short to be a room name: refused by the handshake itself.
+    let join = json!({
+        "room_name": "short",
+        "name": "someone",
+        "disable_compression": true,
+    });
+    socket
+        .send(WsMessage::Text(join.to_string()))
+        .await
+        .expect("send JoinRoom");
+
+    let reply = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("the server answered")
+        .expect("a frame")
+        .expect("no transport error");
+    let bytes = match reply {
+        WsMessage::Binary(bytes) => bytes.to_vec(),
+        WsMessage::Text(text) => text.as_bytes().to_vec(),
+        other => panic!("unexpected frame {other:?}"),
+    };
+    let decoded: Value =
+        serde_json::from_slice(&bytes).expect("the refusal must be plain JSON, not compressed");
+    assert_eq!(decoded["Error"], "invalid room or name");
+    let _ = socket.close(None).await;
+}
+
 /// Joining under a bot's display name must be refused — and the refusal must
 /// actually reach the client, rather than leaving it on a silent socket.
 #[tokio::test]

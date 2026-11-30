@@ -235,13 +235,6 @@ pub async fn entrypoint<
     .await;
 }
 
-async fn send_to_user(
-    tx: &'_ mpsc::UnboundedSender<Vec<u8>>,
-    msg: &GameMessage,
-) -> Result<(), anyhow::Error> {
-    send_to_user_with_compression(tx, msg, false).await
-}
-
 async fn send_to_user_with_compression(
     tx: &'_ mpsc::UnboundedSender<Vec<u8>>,
     msg: &GameMessage,
@@ -281,12 +274,20 @@ async fn handle_user_connected<
 ) -> Result<(), anyhow::Error> {
     let (room, name, disable_compression) = loop {
         if let Some(msg) = rx.recv().await {
+            // Errors on this path must be sent in the encoding THIS client asked
+            // for. A client without wasm cannot decompress, says so in its
+            // handshake (`disable_compression`), and used to be answered with a
+            // compressed error it could not read — so a refused join showed
+            // nothing at all. If the handshake itself is unreadable the
+            // preference is unknown and the default (compressed) stands.
+            let mut uncompressed = false;
             let err = match serde_json::from_slice::<JoinRoom>(&msg) {
                 Ok(JoinRoom {
                     room_name,
                     name,
                     disable_compression,
                 }) => {
+                    uncompressed = disable_compression;
                     // Sanitize the player name server-side: strip control
                     // characters and enforce the length cap. The room name has a
                     // fixed length and is treated as an opaque id, so it is only
@@ -304,7 +305,7 @@ async fn handle_user_connected<
                 Err(err) => GameMessage::Error(format!("couldn't deserialize message {err:?}")),
             };
 
-            send_to_user(&tx, &err).await?;
+            send_to_user_with_compression(&tx, &err, uncompressed).await?;
         } else {
             Err(anyhow::anyhow!("no message on socket"))?;
         }
@@ -326,11 +327,12 @@ async fn handle_user_connected<
             && keys.len() >= resource_limits.max_total_rooms
             && !backend_storage.clone().evict_oldest_unobserved().await
         {
-            let _ = send_to_user(
+            let _ = send_to_user_with_compression(
                 &tx,
                 &GameMessage::Error(
                     "The server is at capacity; please try again later.".to_string(),
                 ),
+                disable_compression,
             )
             .await;
             return Err(anyhow::anyhow!(
@@ -346,9 +348,10 @@ async fn handle_user_connected<
     {
         Ok(sub) => sub,
         Err(e) => {
-            let _ = send_to_user(
+            let _ = send_to_user_with_compression(
                 &tx,
                 &GameMessage::Error(format!("Failed to join room: {e:?}")),
+                disable_compression,
             )
             .await;
             return Err(anyhow::anyhow!("Failed to join room {:?}", e));
