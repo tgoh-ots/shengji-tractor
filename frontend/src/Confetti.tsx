@@ -63,7 +63,11 @@ const Confetti = (props: IProps): JSX.Element => {
       }}
       onClick={() => props.clearConfetti()}
     >
-      <Timeout timeout={duration} callback={() => props.clearConfetti()} />
+      <Timeout
+        timeout={duration}
+        resetKey={props.confetti}
+        callback={() => props.clearConfetti()}
+      />
       <canvas
         ref={canvasRef}
         width={window.innerWidth}

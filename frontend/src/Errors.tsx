@@ -20,7 +20,11 @@ const Errors = (props: IProps): JSX.Element => {
       onClick={() => updateState({ errors: [] })}
       title="Dismiss"
     >
-      <Timeout timeout={5000} callback={() => updateState({ errors: [] })} />
+      <Timeout
+        timeout={5000}
+        resetKey={props.errors}
+        callback={() => updateState({ errors: [] })}
+      />
       <span className="errors-icon" aria-hidden="true">
         ⚠️
       </span>

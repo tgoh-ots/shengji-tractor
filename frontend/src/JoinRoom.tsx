@@ -3,7 +3,6 @@ import { WebsocketContext } from "./WebsocketProvider";
 import { TimerContext } from "./TimerProvider";
 import LabeledPlay from "./LabeledPlay";
 import PublicRoomsPane from "./PublicRoomsPane";
-import { isWasmAvailable } from "./detectWasm";
 import { useTranslation } from "./i18n";
 
 import type { JSX } from "react";
@@ -20,7 +19,7 @@ const JoinRoom = (props: IProps): JSX.Element => {
   const [shouldGenerate, setShouldGenerate] = React.useState<boolean>(
     props.room_name.length !== 16,
   );
-  const { send } = React.useContext(WebsocketContext);
+  const { join } = React.useContext(WebsocketContext);
   const { setTimeout } = React.useContext(TimerContext);
   const { t, lang } = useTranslation();
 
@@ -33,11 +32,7 @@ const JoinRoom = (props: IProps): JSX.Element => {
   const handleSubmit = (event: React.SyntheticEvent): void => {
     event.preventDefault();
     if (props.name.length > 0 && props.room_name.length === 16) {
-      send({
-        room_name: props.room_name,
-        name: props.name,
-        disable_compression: !isWasmAvailable(),
-      });
+      join(props.room_name, props.name);
     }
   };
 

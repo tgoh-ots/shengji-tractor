@@ -3,12 +3,15 @@ import gameStatistics, { GameStatistics } from "./state/GameStatistics";
 import settings, { Settings } from "./state/Settings";
 import { GameState } from "./gen-types";
 import { Message } from "./ChatMessage";
-import { State, combineState, noPersistence } from "./State";
 import {
-  stringLocalStorageState,
-  numberLocalStorageState,
-  localStorageState,
-} from "./localStorageState";
+  State,
+  StateUpdate,
+  combineState,
+  createStore,
+  noPersistence,
+} from "./State";
+import { numberLocalStorageState } from "./localStorageState";
+import { loadInitialRoomName, loadStoredName } from "./rejoin";
 
 import type { JSX } from "react";
 
@@ -43,40 +46,24 @@ export interface AppState {
   changeLogLastViewed: number;
 }
 
-// Sticky room id. The room name is the key the server uses to (re)seat a player
-// by name, so it must survive a page reload / network blip / tab restore — not
-// just live in volatile React state. We persist it to localStorage AND keep it
-// in the URL hash:
-//   * On boot we PREFER the URL hash (so a shared "…/#<roomid>" link always wins
-//     and a deliberate `goHome()` that clears the hash drops the room), and fall
-//     back to the last-used room from localStorage when there is no hash (e.g.
-//     the bare site URL was opened, or the hash was stripped in transit).
-//   * On every change we mirror the value back to localStorage so the next boot
-//     can recover it even if the hash is gone.
-// We only treat a 16-char value as a real room id (matching the server's
-// ROOM_NAME_BYTES) — anything else loads as empty so we land on JoinRoom.
-const ROOM_ID_KEY = "room_name";
-const roomNameState: State<string> = localStorageState(
-  ROOM_ID_KEY,
-  (stored: any): string => {
-    const fromHash = window.location.hash.slice(1, 17);
-    if (fromHash.length === 16) {
-      return fromHash;
-    }
-    // No usable hash — recover the last room we were in, if any.
-    return typeof stored === "string" && stored.length === 16 ? stored : "";
-  },
-  (state: string) => state,
-);
-
+// The room and name fields start out as whatever lets a returning player carry
+// on: the room from the URL hash (a shared "…/#<roomid>" link, or the room we
+// were in before a reload), else the room of the seat we hold; and the name we
+// last joined under. See rejoin.ts.
+//
+// Neither field is persisted from here. They are edited freely on the join form
+// (generated, typed, picked from the public list), and persisting those edits
+// used to turn a room that was never joined, and a half-typed name, into the
+// seat the app silently re-joins on the next connect. The seat is persisted by
+// the WebsocketProvider, once the server has confirmed the join.
 const appState: State<AppState> = combineState({
   settings,
   gameStatistics,
   connected: noPersistence(() => false),
   everConnected: noPersistence(() => false),
   reconnecting: noPersistence(() => false),
-  roomName: roomNameState,
-  name: stringLocalStorageState("name"),
+  roomName: noPersistence(loadInitialRoomName),
+  name: noPersistence(loadStoredName),
   changeLogLastViewed: numberLocalStorageState("change_log_last_viewed"),
   gameState: noPersistence<GameState | null>(() => null),
   headerMessages: noPersistence<string[]>(() => []),
@@ -88,7 +75,13 @@ const appState: State<AppState> = combineState({
 
 interface Context {
   state: AppState;
-  updateState: (newState: Partial<AppState>) => void;
+  /**
+   * Pass the fields to change, or a function deriving them from the current
+   * state. Use the function form whenever the change depends on what is already
+   * there (appending to a list, ...): it is applied against the latest state,
+   * even if React has not rendered the previous update yet.
+   */
+  updateState: (update: StateUpdate<AppState>) => void;
 }
 
 export const AppStateContext = React.createContext<Context>({
@@ -106,15 +99,16 @@ interface IProps {
   children: React.ReactNode;
 }
 const AppStateProvider = (props: IProps): JSX.Element => {
-  const [state, setState] = React.useState<AppState>(() => {
-    return appState.loadDefault();
-  });
-  const updateState = (newState: Partial<AppState>): void => {
-    setState((s) => {
-      const combined = { ...s, ...newState };
-      appState.persist(s, combined);
-      return combined;
-    });
+  // The store is the source of truth; React's `state` is a copy of it for
+  // rendering. Updates are applied to the store synchronously, so consecutive
+  // updates compose even when several land before React renders (see
+  // `createStore`).
+  const [store] = React.useState(() =>
+    createStore<AppState>(appState.loadDefault(), appState.persist),
+  );
+  const [state, setState] = React.useState<AppState>(() => store.get());
+  const updateState = (update: StateUpdate<AppState>): void => {
+    setState(store.update(update));
   };
 
   // If we recovered the room from localStorage (no hash was present on boot),

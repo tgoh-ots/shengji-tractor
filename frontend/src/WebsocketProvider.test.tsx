@@ -1,3 +1,5 @@
+import { resolveInitialRoomName } from "./rejoin";
+
 // Tests for WebsocketProvider URL construction logic
 
 describe("WebsocketProvider URL construction", () => {
@@ -228,23 +230,11 @@ describe("WebsocketProvider host resolution with baked fallback", () => {
 });
 
 // The sticky room id makes reconnect-by-name robust: on boot we prefer the URL
-// hash (shareable links / deliberate go-home win), and fall back to the last
-// room persisted in localStorage when there is no usable hash. This mirrors the
-// `roomNameState` resolver in AppStateProvider.tsx exactly (the node test env has
-// no real `window`, so we re-implement the pure logic, same as the URL tests).
-describe("sticky room id resolution (roomNameState)", () => {
-  const resolveRoom = (
-    hashValue: string,
-    storedValue: string | null | undefined,
-  ): string => {
-    const fromHash = hashValue.slice(1, 17); // strip leading '#', cap at 16
-    if (fromHash.length === 16) {
-      return fromHash;
-    }
-    return typeof storedValue === "string" && storedValue.length === 16
-      ? storedValue
-      : "";
-  };
+// hash (shareable links / deliberate go-home win), and fall back to the room of
+// the last confirmed join persisted in localStorage when there is no usable
+// hash. This is the resolver AppStateProvider.tsx starts `roomName` from.
+describe("sticky room id resolution (resolveInitialRoomName)", () => {
+  const resolveRoom = resolveInitialRoomName;
 
   const room = "0123456789abcdef"; // 16 chars
   const other = "fedcba9876543210";

@@ -6,6 +6,15 @@ import memoize from "./memoize";
 import WasmContext from "./WasmContext";
 import { isWasmAvailable } from "./detectWasm";
 import { GameMessage } from "./gen-types";
+import { createSocketSlot } from "./socketSlot";
+import { createReplyWatchdog } from "./replyWatchdog";
+import {
+  RejoinTarget,
+  clearRejoinTarget,
+  createJoinTracker,
+  loadRejoinTarget,
+  saveRejoinTarget,
+} from "./rejoin";
 
 import type { JSX } from "react";
 
@@ -16,18 +25,27 @@ interface SendOptions {
    * that to answer — today only the play suggestion, whose reply waits for a
    * global CPU slot and then runs a full search. Without this, a slow (but
    * perfectly healthy) suggestion makes the whole app flash "reconnecting".
-   * Such requests must carry their own timeout for the UI they drive.
+   * Such requests must carry their own timeout for the UI they drive
+   * (SLOW_REPLY_TIMEOUT_MS), and the provider must be told what their reply
+   * looks like (see `handleMessage`).
    */
   slowReply?: boolean;
 }
 
 interface Context {
   send: (value: any, options?: SendOptions) => void;
+  /**
+   * Ask the server for a seat: sends the JoinRoom handshake. Once the server
+   * confirms it, this room + name becomes the seat that is silently re-joined
+   * after a drop or a reload.
+   */
+  join: (roomName: string, name: string) => void;
   reconnectNow: () => void;
 }
 
 export const WebsocketContext = React.createContext<Context>({
   send: () => {},
+  join: () => {},
   reconnectNow: () => {},
 });
 
@@ -90,20 +108,24 @@ const getBlobArrayBuffer: () => IBlobToArrayBufferQueue = memoize(() => {
   };
 });
 
+const joinRoomMessage = (target: RejoinTarget): string =>
+  JSON.stringify({
+    room_name: target.roomName,
+    name: target.name,
+    disable_compression: !isWasmAvailable(),
+  });
+
 const WebsocketProvider: React.FunctionComponent<
   React.PropsWithChildren<IProps>
 > = (props: IProps) => {
   const { state, updateState } = React.useContext(AppStateContext);
   const { decodeWireFormat } = React.useContext(WasmContext);
   const { setTimeout, clearTimeout } = React.useContext(TimerContext);
-  const [timer, setTimer] = React.useState<number | null>(null);
-  const [websocket, setWebsocket] = React.useState<WebSocket | null>(null);
 
   // Auto-reconnect bookkeeping. On an unexpected drop while seated in a room we
   // recreate the socket (exponential backoff) and replay the JoinRoom handshake
   // to reclaim the same seat. A `Kicked` message or a deliberate leave suppress
   // reconnection.
-  const wsRef = React.useRef<WebSocket | null>(null);
   const deliberateCloseRef = React.useRef<boolean>(false);
   const reconnectAttemptsRef = React.useRef<number>(0);
   const reconnectTimerRef = React.useRef<number | null>(null);
@@ -114,10 +136,12 @@ const WebsocketProvider: React.FunctionComponent<
   // closures which may happen if state/updateState is changed between when an
   // event listener is registered and when it fires.
   // https://reactjs.org/docs/hooks-faq.html#why-am-i-seeing-stale-props-or-state-inside-my-function
+  //
+  // NOTE: `stateRef` is only as fresh as the last render. Never derive an
+  // update from it; pass `updateState` a function instead (see the message
+  // handler below).
   const stateRef = React.useRef(state);
   const updateStateRef = React.useRef(updateState);
-  const timerRef = React.useRef(timer);
-  const setTimerRef = React.useRef(setTimer);
   const setTimeoutRef = React.useRef(setTimeout);
   const clearTimeoutRef = React.useRef(clearTimeout);
 
@@ -131,10 +155,30 @@ const WebsocketProvider: React.FunctionComponent<
     clearTimeoutRef.current = clearTimeout;
   }, [setTimeout, clearTimeout]);
 
-  React.useEffect(() => {
-    timerRef.current = timer;
-    setTimerRef.current = setTimer;
-  }, [timer, setTimerRef]);
+  // THE socket. Opening a new one closes and silences the previous one, so
+  // there is never more than one live connection (see socketSlot.ts).
+  const [slot] = React.useState(() => createSocketSlot<WebSocket>());
+
+  // We expect a response back from the server within 5 seconds of a request.
+  // Otherwise, we should assume we have lost our websocket connection (see
+  // replyWatchdog.ts for how slow replies are accommodated).
+  const [watchdog] = React.useState(() =>
+    createReplyWatchdog({
+      setTimeout: (fn, delay) => setTimeoutRef.current(fn, delay),
+      clearTimeout: (id) => clearTimeoutRef.current(id),
+      now: () => Date.now(),
+      onSilence: () => updateStateRef.current({ connected: false }),
+    }),
+  );
+
+  // The seat (room + name) the server has confirmed for us, which is what gets
+  // re-joined on a fresh socket (see rejoin.ts).
+  const [joins] = React.useState(() =>
+    createJoinTracker(loadRejoinTarget(), {
+      save: saveRejoinTarget,
+      clear: clearRejoinTarget,
+    }),
+  );
 
   React.useEffect(() => {
     const computeUri = (): string => {
@@ -159,6 +203,8 @@ const WebsocketProvider: React.FunctionComponent<
             (location.pathname.endsWith("/") ? "api" : "/api");
     };
 
+    // Only ever called for the CURRENT socket's close (a superseded socket is
+    // silenced), so there is no newer connection to pile on to.
     const scheduleReconnect = (): void => {
       // Only auto-reconnect after an UNEXPECTED drop while seated in a room.
       if (deliberateCloseRef.current) {
@@ -168,16 +214,6 @@ const WebsocketProvider: React.FunctionComponent<
         return;
       }
       if (reconnectTimerRef.current !== null) {
-        return;
-      }
-      // A newer socket is already open/connecting (e.g. a stale socket closed
-      // after we already reconnected) — don't pile on.
-      const cur = wsRef.current;
-      if (
-        cur !== null &&
-        (cur.readyState === WebSocket.OPEN ||
-          cur.readyState === WebSocket.CONNECTING)
-      ) {
         return;
       }
       updateStateRef.current({ reconnecting: true });
@@ -190,114 +226,123 @@ const WebsocketProvider: React.FunctionComponent<
       }, delay);
     };
 
+    // A decoded frame from the current socket.
+    const handleMessage = (ws: WebSocket, message: GameMessage): void => {
+      if (message && typeof message === "object" && "Kicked" in message) {
+        deliberateCloseRef.current = true;
+        ws.close();
+        return;
+      }
+      if ("PlaySuggestion" in message) {
+        // The one `slowReply` request there is today has been answered.
+        watchdog.slowReplyReceived();
+      }
+      // Game state only goes to a seated player, so the first `State` after a
+      // handshake confirms the join; an `Error` instead means it was refused.
+      const joined = "State" in message ? joins.stateReceived() : null;
+      const refused = "Error" in message && joins.errorReceived();
+      // A FUNCTION update: frames can arrive back to back, before React has
+      // rendered the previous one, and each must build on the one before it
+      // (e.g. two chat lines must both end up in `messages`).
+      updateStateRef.current((current) => ({
+        connected: true,
+        everConnected: true,
+        reconnecting: false,
+        ...websocketHandler(current, message, (msg) => {
+          ws.send(JSON.stringify(msg));
+        }),
+        // What we are seated as is what the server confirmed, not whatever the
+        // form fields hold by now.
+        ...(joined !== null
+          ? { roomName: joined.roomName, name: joined.name }
+          : null),
+        // No seat: drop any game we were showing, which lands on the join form.
+        ...(refused ? { gameState: null } : null),
+      }));
+    };
+
     const connect = (): void => {
-      const ws = new WebSocket(computeUri());
-      wsRef.current = ws;
-      setWebsocket(ws);
+      // Whatever the previous socket was still waiting for died with it.
+      watchdog.reset();
+      joins.socketReset();
 
-      ws.addEventListener("open", () => {
-        reconnectAttemptsRef.current = 0;
-        updateStateRef.current({
-          connected: true,
-          everConnected: true,
-          reconnecting: false,
-        });
-        // Auto-replay the JoinRoom handshake whenever we already have a sticky
-        // room + name. This covers BOTH:
-        //   * a reconnect after an unexpected drop (the JoinRoom form isn't
-        //     mounted, so it can't send the handshake itself), and
-        //   * a fresh page load / tab restore where the room was recovered from
-        //     the URL hash or localStorage — we silently reclaim the same seat by
-        //     name instead of dumping the player back on the JoinRoom screen.
-        // The server treats a rejoin under an existing name as idempotent (see
-        // shengji_handler::register_user), so this is safe even if we're the
-        // first to (re)create the room. If we have no sticky room/name yet, we
-        // skip this and let the JoinRoom form drive the first handshake.
-        const { roomName, name } = stateRef.current;
-        if (roomName.length === 16 && name.length > 0) {
-          ws.send(
-            JSON.stringify({
-              room_name: roomName,
-              name,
-              disable_compression: !isWasmAvailable(),
-            }),
-          );
-        }
-      });
-
-      ws.addEventListener("close", () => {
-        updateStateRef.current({ connected: false });
-        scheduleReconnect();
-      });
-
-      ws.addEventListener("message", (event: MessageEvent) => {
-        if (timerRef.current !== null) {
-          clearTimeoutRef.current(timerRef.current);
-        }
-        setTimerRef.current(null);
-
-        // Check if the message is text (uncompressed JSON) or binary (compressed)
-        if (typeof event.data === "string") {
-          // Plain text JSON message (uncompressed)
-          try {
-            const message = JSON.parse(event.data);
-            if ("Kicked" in message) {
-              deliberateCloseRef.current = true;
-              ws.close();
-            } else {
-              updateStateRef.current({
-                connected: true,
-                everConnected: true,
-                reconnecting: false,
-                ...websocketHandler(stateRef.current, message, (msg) => {
-                  ws.send(JSON.stringify(msg));
-                }),
-              });
-            }
-          } catch (e) {
-            console.error("Failed to parse JSON message:", e);
+      slot.open(() => new WebSocket(computeUri()), {
+        open: (ws) => {
+          reconnectAttemptsRef.current = 0;
+          updateStateRef.current({
+            connected: true,
+            everConnected: true,
+            reconnecting: false,
+          });
+          // Auto-replay the JoinRoom handshake whenever we hold a seat. This
+          // covers BOTH:
+          //   * a reconnect after an unexpected drop (the JoinRoom form isn't
+          //     mounted, so it can't send the handshake itself), and
+          //   * a fresh page load / tab restore of a room we had joined — we
+          //     silently reclaim the same seat by name instead of dumping the
+          //     player back on the JoinRoom screen.
+          // The server treats a rejoin under an existing name as idempotent (see
+          // shengji_handler::register_user), so this is safe even if we're the
+          // first to (re)create the room. Without a seat (nothing joined yet: a
+          // room that was only generated, typed or linked to, a name still
+          // being typed) we skip this and let the JoinRoom form drive the first
+          // handshake.
+          const target = joins.target();
+          if (target !== null) {
+            joins.requested(target);
+            ws.send(joinRoomMessage(target));
           }
-        } else {
-          // Binary message (compressed)
-          const f = (buf: ArrayBuffer): void => {
-            // Mirror the text branch's error handling: decodeWireFormat
-            // (zstd decompress + JSON.parse) can throw on a corrupt frame, and
-            // an uncaught throw here escapes the queue callback and can stall
-            // the message pump for queued frames.
+        },
+
+        close: () => {
+          watchdog.reset();
+          updateStateRef.current({ connected: false });
+          scheduleReconnect();
+        },
+
+        message: (ws, event: MessageEvent, isCurrent) => {
+          watchdog.frameReceived();
+
+          // Check if the message is text (uncompressed JSON) or binary (compressed)
+          if (typeof event.data === "string") {
+            // Plain text JSON message (uncompressed)
             try {
-              const message = decodeWireFormat(
-                new Uint8Array(buf),
-              ) as GameMessage;
-              if (
-                message &&
-                typeof message === "object" &&
-                "Kicked" in message
-              ) {
-                deliberateCloseRef.current = true;
-                ws.close();
-              } else {
-                updateStateRef.current({
-                  connected: true,
-                  everConnected: true,
-                  reconnecting: false,
-                  ...websocketHandler(stateRef.current, message, (msg) => {
-                    ws.send(JSON.stringify(msg));
-                  }),
-                });
-              }
+              handleMessage(ws, JSON.parse(event.data));
             } catch (e) {
-              console.error("Failed to decode binary message:", e);
+              console.error("Failed to parse JSON message:", e);
             }
-          };
-
-          if (event.data.arrayBuffer !== undefined) {
-            const b2a = getBlobArrayBuffer();
-            b2a.enqueue(event.data, f);
           } else {
-            const frs = getFileReader();
-            frs.enqueue(event.data, f);
+            // Binary message (compressed)
+            const f = (buf: ArrayBuffer): void => {
+              // Decoding is asynchronous: the socket may have been superseded
+              // since the frame arrived, and a dead socket's frames must not
+              // touch the state.
+              if (!isCurrent()) {
+                return;
+              }
+              // Mirror the text branch's error handling: decodeWireFormat
+              // (zstd decompress + JSON.parse) can throw on a corrupt frame, and
+              // an uncaught throw here escapes the queue callback and can stall
+              // the message pump for queued frames.
+              try {
+                handleMessage(
+                  ws,
+                  decodeWireFormat(new Uint8Array(buf)) as GameMessage,
+                );
+              } catch (e) {
+                console.error("Failed to decode binary message:", e);
+              }
+            };
+
+            if (event.data.arrayBuffer !== undefined) {
+              const b2a = getBlobArrayBuffer();
+              b2a.enqueue(event.data, f);
+            } else {
+              const frs = getFileReader();
+              frs.enqueue(event.data, f);
+            }
           }
-        }
+        },
       });
     };
 
@@ -305,38 +350,32 @@ const WebsocketProvider: React.FunctionComponent<
     connect();
 
     return () => {
-      if (timerRef.current !== null) {
-        clearTimeoutRef.current(timerRef.current);
-      }
+      watchdog.reset();
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
       }
+      // Don't leave a live socket (and its handlers) behind.
+      slot.release();
     };
   }, []);
 
   const send = (value: any, options?: SendOptions): void => {
-    if (timerRef.current !== null) {
-      clearTimeoutRef.current(timerRef.current);
-      setTimerRef.current(null);
-    }
-    // We expect a response back from the server within 5 seconds. Otherwise,
-    // we should assume we have lost our websocket connection. Requests flagged
-    // `slowReply` opt out: the server may take longer for legitimate reasons, so
-    // a slow answer is not evidence of a dead socket.
-    if (options?.slowReply !== true) {
-      const localTimerRef = setTimeoutRef.current(() => {
-        if (timerRef.current === localTimerRef) {
-          updateStateRef.current({ connected: false });
-        }
-      }, 5000);
+    watchdog.requestSent(options);
+    slot.current()?.send(JSON.stringify(value));
+  };
 
-      setTimerRef.current(localTimerRef);
-    }
-    (wsRef.current ?? websocket)?.send(JSON.stringify(value));
+  const join = (roomName: string, name: string): void => {
+    const target = { roomName, name };
+    joins.requested(target);
+    watchdog.requestSent();
+    slot.current()?.send(joinRoomMessage(target));
   };
 
   // Manual "Reconnect now" — reset backoff and reconnect immediately, replaying
-  // the JoinRoom handshake. Used by the disconnected/reconnecting UI.
+  // the JoinRoom handshake. Used by the disconnected/reconnecting UI. Safe to
+  // press at any time, any number of times: `connect` replaces the socket it
+  // finds (still CONNECTING, or open but presumed dead) instead of adding one.
   const reconnectNow = (): void => {
     deliberateCloseRef.current = false;
     reconnectAttemptsRef.current = 0;
@@ -352,7 +391,7 @@ const WebsocketProvider: React.FunctionComponent<
   (window as any).send = send;
 
   return (
-    <WebsocketContext.Provider value={{ send, reconnectNow }}>
+    <WebsocketContext.Provider value={{ send, join, reconnectNow }}>
       {props.children}
     </WebsocketContext.Provider>
   );

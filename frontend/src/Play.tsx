@@ -23,6 +23,7 @@ import BeepButton from "./BeepButton";
 import StatusRail from "./StatusRail";
 import { useTranslation } from "./i18n";
 import { WebsocketContext } from "./WebsocketProvider";
+import { SLOW_REPLY_TIMEOUT_MS } from "./replyWatchdog";
 import { AppStateContext, SettingsContext } from "./AppStateProvider";
 import { useEngine } from "./useEngine";
 import InlineCard from "./InlineCard";
@@ -840,8 +841,12 @@ const TrickFormatHelper = (props: {
   );
 };
 
-/** How long to wait for the server's advice before giving up on the spinner. */
-const SUGGESTION_TIMEOUT_MS = 15000;
+/**
+ * How long to wait for the server's advice before giving up on the spinner.
+ * The socket's reply watchdog allows a `slowReply` request exactly this long,
+ * so the two must stay the same number.
+ */
+const SUGGESTION_TIMEOUT_MS = SLOW_REPLY_TIMEOUT_MS;
 
 /**
  * The STRATEGY helper ("✨"): asks the server what to play and pre-selects the
