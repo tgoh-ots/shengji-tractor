@@ -324,7 +324,9 @@ simulation cost mid-hand and most of it late, multiplied by the batch.
 
   That is what +0.1 per decision predicts (about 25 decisions a hand for each of
   two partners), and it is the first head-to-head result in this repository's
-  search experiments whose interval excludes zero. PENDING_MATCH64 The gate
+  search experiments whose interval excludes zero. (A second match at 64 worlds
+  is running as this is written; its output will be `match_gate_vs_gm_w64.txt`.)
+  The gate
   changes Grandmaster's character — it overrules the playbook less often at low
   depth — and is now its default.
 
