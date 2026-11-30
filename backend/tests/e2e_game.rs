@@ -978,13 +978,42 @@ async fn e2e_started_game_survives_the_last_player_disconnecting() {
 }
 
 /// An empty LOBBY, on the other hand, is still discarded immediately: nothing
-/// has been dealt, so there is nothing to lose, and keeping every abandoned
-/// lobby would let anyone fill the room table just by connecting.
+/// has been dealt or set up, so there is nothing to lose, and keeping every
+/// abandoned lobby would let anyone fill the room table just by connecting.
 #[tokio::test]
 async fn e2e_abandoned_lobby_is_discarded() {
     let _serialized = e2e_guard().await;
     let addr = spawn_server().await;
     let room = "e2e_lobby_gone__";
+
+    let mut socket = connect_and_join(addr, room, "first").await;
+    let lobby = next_state(&mut socket).await;
+    assert!(lobby.get("Initialize").is_some());
+    socket.close(None).await.expect("close the socket");
+    drop(socket);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let mut socket = connect_and_join(addr, room, "second").await;
+    let state = next_state(&mut socket).await;
+    let players = state["Initialize"]["propagated"]["players"]
+        .as_array()
+        .expect("a fresh lobby");
+    assert_eq!(
+        players.len(),
+        1,
+        "an abandoned lobby should have been discarded, but its players survived: {players:?}"
+    );
+    let _ = socket.close(None).await;
+}
+
+/// A lobby somebody has already seated bots in is set-up work, and survives its
+/// last socket closing (a locked phone before pressing Start) just as a game in
+/// progress does.
+#[tokio::test]
+async fn e2e_lobby_with_bots_survives_the_last_player_disconnecting() {
+    let _serialized = e2e_guard().await;
+    let addr = spawn_server().await;
+    let room = "e2e_lobby_kept__";
 
     let mut socket = connect_and_join(addr, room, "first").await;
     let lobby = next_state(&mut socket).await;
@@ -1013,15 +1042,16 @@ async fn e2e_abandoned_lobby_is_discarded() {
     drop(socket);
     tokio::time::sleep(Duration::from_millis(500)).await;
 
-    let mut socket = connect_and_join(addr, room, "second").await;
+    // The same player comes back to the lobby they set up.
+    let mut socket = connect_and_join(addr, room, "first").await;
     let state = next_state(&mut socket).await;
     let players = state["Initialize"]["propagated"]["players"]
         .as_array()
-        .expect("a fresh lobby");
+        .expect("still the lobby");
     assert_eq!(
         players.len(),
-        1,
-        "an abandoned lobby should have been discarded, but its players survived: {players:?}"
+        2,
+        "the lobby's set-up was lost when its last socket closed: {players:?}"
     );
     let _ = socket.close(None).await;
 }
