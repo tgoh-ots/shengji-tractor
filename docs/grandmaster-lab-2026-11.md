@@ -8,9 +8,12 @@ corrected belief about what the declarer buried, a large and real error in the
 search's picture of the deal, at 16 worlds and at 64. The seventh, a more
 cautious rule for overruling the playbook (the *evidence gate*), is a small gain
 at no cost: positive in all five runs, +0.07 to +0.12 points per decision
-depending on the oracle, with the pooled interval clear of zero under both. It
-ships off, behind `GM_FEATURES=evidence-gate`. Nothing here out-plays
-Grandmaster outright.
+depending on the oracle, with the pooled interval clear of zero under both — and
+in a head-to-head match at 16 worlds it beats the ungated search 54.5% to 45.5%
+(+4.5 points a hand). On that evidence it was **turned on by default for the
+Grandmaster tier and ✨ on 2026-11-30** (`GM_FEATURES=none` turns it off). No
+*different* algorithm out-plays Grandmaster; this is Grandmaster, using its own
+rollouts more carefully.
 
 The more useful result is about the search itself: it is far noisier than the
 repo's documents assume. Run twice on different sampled worlds, a 16-world
@@ -22,8 +25,12 @@ This was authorised as a new initiative after the
 [2026-07-11 closure](strategy/four-player-bot-exploration-closure-2026-07-11.md),
 which ended the previous program with "no candidate proved superior to Enoch-0".
 Nothing here reopens that program's slots or seeds; every seed below is new
-(`0x11A…`–`0x11F…`, `0xCA11…`). No bot's default behaviour changed: every new
-mechanism ships **off**, behind a per-contestant feature flag. (One internal
+(`0x11A…`–`0x11F…`, `0xCA11…`). During the measurements no bot's default behaviour changed: every new
+mechanism was **off**, behind a per-contestant feature flag. Afterwards, on the
+owner's instruction to act on the recommendations, the one that earned it — the
+evidence gate — became Grandmaster's default, and ✨ was given its full 3.5 s.
+Every "Grandmaster" number below is of the ungated search unless it says
+otherwise. (One internal
 change is on for everyone and is distribution-neutral: each sampled world now
 draws from its own random stream. Fixed-seed outputs differ from earlier builds.)
 
@@ -303,9 +310,23 @@ simulation cost mid-hand and most of it late, multiplied by the batch.
   that pattern — the same sign and size on every fresh set of deals — is the
   standard, and this is the one change here that meets it: roughly **a tenth of
   a point per decision, a third of what tripling the search buys, for no extra
-  work**. It remains a proxy measurement of a small effect, and it changes
-  Grandmaster's character (it overrules the playbook less often at low depth),
-  so it ships off. See the conclusions.
+  work**.
+
+  The regret oracle is a proxy, so the gate was then played head to head against
+  the ungated search — 300 mirrored decks, both orientations, 16 worlds, fixed
+  work (`match_gate_vs_gm_w16.txt`):
+
+  | | gated vs ungated Grandmaster |
+  |---|---|
+  | win rate | **54.5%** (paired bootstrap 95%: 51.5–57.5) |
+  | point margin per hand | **+4.5** (95%: +2.2 to +6.9) |
+  | level utility per hand | +0.117 (95%: +0.050 to +0.182) |
+
+  That is what +0.1 per decision predicts (about 25 decisions a hand for each of
+  two partners), and it is the first head-to-head result in this repository's
+  search experiments whose interval excludes zero. PENDING_MATCH64 The gate
+  changes Grandmaster's character — it overrules the playbook less often at low
+  depth — and is now its default.
 
 ## What the review changed
 
@@ -351,21 +372,19 @@ and card conservation in every sampled world.
 * **Low-depth search is noise around the playbook.** Any decision made on a
   couple of dozen worlds — the ✨ advisor's opening leads, anything on a loaded
   machine — is close to a coin-flip among the playbook's top candidates. That
-  argues for giving ✨ the 3.5 s it is allowed (`SHENGJI_SUGGEST_BUDGET_MS`) if
-  the wait is acceptable, and against reading much into any single suggestion.
+  argued for giving ✨ the 3.5 s it is allowed, which it now gets by default, and
+  for the evidence gate; it still argues against reading much into any single
+  suggestion.
 * **Where the work goes at the root does not matter**: a wider candidate list
   and sequential halving are both clean nulls.
-* **How the root's answer is used does, a little.** The evidence gate is the one
-  measured improvement to Grandmaster: about +0.1 per decision, the same on
-  every fresh set of deals and under both oracles. It is off by default and can
-  be switched on for the Grandmaster tier and ✨ together, without a code change,
-  by setting `GM_FEATURES=evidence-gate`. Turning it on is a product decision as
-  much as a strength one: at low depth it makes Grandmaster play the playbook's
-  move more often, which narrows the "different style from Enoch" the tier is
-  advertised with — and it is where ✨ benefits most, since ✨ has the fewest
-  worlds. What would settle its effect on *winning* is a head-to-head match,
-  which at this size needs on the order of a thousand mirrored decks (hours of
-  compute) to resolve.
+* **How the root's answer is used does.** The evidence gate is the one measured
+  improvement to Grandmaster: about +0.1 per decision on every fresh set of
+  deals and under both oracles, and 54.5% of hands head to head at 16 worlds. It
+  is now the default for the Grandmaster tier and ✨ (`GM_FEATURES=none` restores
+  the old rule). The cost is one of character, not strength: at low depth it
+  makes Grandmaster play the playbook's move more often, which narrows the
+  "different style from Enoch" the tier is advertised with. It matters most
+  where the worlds are fewest, which is ✨.
 * **Belief accuracy at the level of aggregates is not the bottleneck** — not at
   16 worlds, where it could not be, and not at 64, where it could. Further work
   on *where the trumps are* is unlikely to pay.
@@ -400,6 +419,7 @@ cargo run --release --example gm_lab -- regret 2000 0x11C0000 gm:w=16,f=sequenti
 cargo run --release --example gm_lab -- regret 1500 0x1220000 gm:w=16,f=evidence-gate gm:w=16
 GM_LAB_ORACLE=heuristic cargo run --release --example gm_lab -- regret 3000 0x1240000 gm:w=16,f=evidence-gate gm:w=16
 cargo run --release --example gm_lab -- regret 1200 0x1230000 gm:w=64,f=kitty-inference gm:w=64
+cargo run --release --example gm_lab -- match 300 0x1250000 gm:w=16,f=evidence-gate gm:w=16
 cargo run --release --example gm_lab -- regret 1000 0x11A8000 gm:w=16,f=compound-follow+failed-throw-witness gm:w=16
 ```
 

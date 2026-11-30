@@ -72,52 +72,56 @@ interface ISettingsModalProps {
  * Shared themed wrapper around ReactModal for the "advanced settings" groups.
  * Gives every settings modal a consistent header, padding, and Done button.
  */
-const SettingsModal = (props: ISettingsModalProps): JSX.Element => (
-  <ReactModal
-    isOpen={props.isOpen}
-    onRequestClose={props.onClose}
-    shouldCloseOnOverlayClick
-    shouldCloseOnEsc
-    style={{ content: contentStyle }}
-  >
-    <div className="flex max-h-[85dvh] flex-col">
-      <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] p-4 sm:p-5">
-        <div>
-          <h2 className="m-0 text-lg font-bold tracking-tight text-[var(--text-primary)]">
-            {props.title}
-          </h2>
-          {props.subtitle !== undefined ? (
-            <p className="m-0 mt-1 text-xs text-[var(--text-secondary)]">
-              {props.subtitle}
-            </p>
-          ) : null}
+const SettingsModal = (props: ISettingsModalProps): JSX.Element => {
+  const { t } = useTranslation();
+  return (
+    <ReactModal
+      isOpen={props.isOpen}
+      onRequestClose={props.onClose}
+      shouldCloseOnOverlayClick
+      shouldCloseOnEsc
+      style={{ content: contentStyle }}
+    >
+      <div className="flex max-h-[85dvh] flex-col">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] p-4 sm:p-5">
+          <div>
+            <h2 className="m-0 text-lg font-bold tracking-tight text-[var(--text-primary)]">
+              {props.title}
+            </h2>
+            {props.subtitle !== undefined ? (
+              <p className="m-0 mt-1 text-xs text-[var(--text-secondary)]">
+                {props.subtitle}
+              </p>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            aria-label={t("settings.close")}
+            className="sj-btn sj-btn-ghost !min-h-[36px] !px-3 !text-[var(--text-primary)]"
+            onClick={props.onClose}
+          >
+            ✕
+          </button>
         </div>
-        <button
-          type="button"
-          aria-label="Close"
-          className="sj-btn sj-btn-ghost !min-h-[36px] !px-3 !text-[var(--text-primary)]"
-          onClick={props.onClose}
-        >
-          ✕
-        </button>
+        <div className="flex flex-col gap-3 overflow-y-auto p-4 sm:p-5">
+          {props.children}
+        </div>
+        <div className="border-t border-[var(--border-subtle)] p-3 text-right sm:p-4">
+          <button
+            type="button"
+            className="sj-btn sj-btn-primary !min-h-[40px]"
+            onClick={props.onClose}
+          >
+            {t("settings.done")}
+          </button>
+        </div>
       </div>
-      <div className="flex flex-col gap-3 overflow-y-auto p-4 sm:p-5">
-        {props.children}
-      </div>
-      <div className="border-t border-[var(--border-subtle)] p-3 text-right sm:p-4">
-        <button
-          type="button"
-          className="sj-btn sj-btn-primary !min-h-[40px]"
-          onClick={props.onClose}
-        >
-          Done
-        </button>
-      </div>
-    </div>
-  </ReactModal>
-);
+    </ReactModal>
+  );
+};
 
 const DifficultySettings = (props: IDifficultyProps): JSX.Element => {
+  const { t } = useTranslation();
   const [modalOpen, setModalOpen] = React.useState<boolean>(false);
   const s = (
     <>
@@ -149,81 +153,93 @@ const DifficultySettings = (props: IDifficultyProps): JSX.Element => {
           </option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Rank advancement policy">
+      <SettingRow label={t("settings.advancement")}>
         <SettingSelect
           value={props.state.propagated.advancement_policy}
           onChange={props.setAdvancementPolicy}
         >
-          <option value="Unrestricted">A must be defended</option>
-          <option value="FullyUnrestricted">Unrestricted</option>
+          <option value="Unrestricted">
+            {t("settings.advancement.Unrestricted")}
+          </option>
+          <option value="FullyUnrestricted">
+            {t("settings.advancement.FullyUnrestricted")}
+          </option>
           <option value="DefendPoints">
-            Points (5, 10, K) and A must be defended
+            {t("settings.advancement.DefendPoints")}
           </option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Max rank">
+      <SettingRow label={t("settings.maxRank")}>
         <SettingSelect
           value={props.state.propagated.max_rank}
           onChange={props.setMaxRank}
         >
-          <option value="NT">No trump</option>
+          <option value="NT">{t("settings.maxRank.NT")}</option>
           <option value="A">A</option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Point visibility">
+      <SettingRow label={t("settings.pointVisibility")}>
         <SettingSelect
           value={props.state.propagated.hide_landlord_points ? "hide" : "show"}
           onChange={props.setHideLandlordsPoints}
         >
-          <option value="show">Show all players&apos; points</option>
-          <option value="hide">Hide defending team&apos;s points</option>
+          <option value="show">{t("settings.pointVisibility.show")}</option>
+          <option value="hide">{t("settings.pointVisibility.hide")}</option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Played card visibility (in chat)">
+      <SettingRow label={t("settings.playedCards")}>
         <SettingSelect
           value={props.state.propagated.hide_played_cards ? "hide" : "show"}
           onChange={props.setHidePlayedCards}
         >
-          <option value="show">Show played cards in chat</option>
-          <option value="hide">Hide played cards in chat</option>
+          <option value="show">{t("settings.playedCards.show")}</option>
+          <option value="hide">{t("settings.playedCards.hide")}</option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Penalty for points left in the bottom">
+      <SettingRow label={t("settings.kittyPenalty")}>
         <SettingSelect
           value={props.state.propagated.kitty_penalty}
           onChange={props.setKittyPenalty}
         >
-          <option value="Times">Twice the size of the last trick</option>
-          <option value="Power">
-            Two to the power of the size of the last trick
-          </option>
+          <option value="Times">{t("settings.kittyPenalty.Times")}</option>
+          <option value="Power">{t("settings.kittyPenalty.Power")}</option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Penalty for incorrect throws">
+      <SettingRow label={t("settings.throwPenalty")}>
         <SettingSelect
           value={props.state.propagated.throw_penalty}
           onChange={props.setThrowPenalty}
         >
-          <option value="None">No penalty</option>
-          <option value="TenPointsPerAttempt">Ten points per bad throw</option>
+          <option value="None">{t("settings.throwPenalty.None")}</option>
+          <option value="TenPointsPerAttempt">
+            {t("settings.throwPenalty.TenPointsPerAttempt")}
+          </option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Play takeback">
+      <SettingRow label={t("settings.playTakeback")}>
         <SettingSelect
           value={props.state.propagated.play_takeback_policy}
           onChange={props.setPlayTakebackPolicy}
         >
-          <option value="AllowPlayTakeback">Allow taking back plays</option>
-          <option value="NoPlayTakeback">Disallow taking back plays</option>
+          <option value="AllowPlayTakeback">
+            {t("settings.playTakeback.AllowPlayTakeback")}
+          </option>
+          <option value="NoPlayTakeback">
+            {t("settings.playTakeback.NoPlayTakeback")}
+          </option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Bid takeback">
+      <SettingRow label={t("settings.bidTakeback")}>
         <SettingSelect
           value={props.state.propagated.bid_takeback_policy}
           onChange={props.setBidTakebackPolicy}
         >
-          <option value="AllowBidTakeback">Allow bid takeback</option>
-          <option value="NoBidTakeback">No bid takeback</option>
+          <option value="AllowBidTakeback">
+            {t("settings.bidTakeback.AllowBidTakeback")}
+          </option>
+          <option value="NoBidTakeback">
+            {t("settings.bidTakeback.NoBidTakeback")}
+          </option>
         </SettingSelect>
       </SettingRow>
     </>
@@ -231,8 +247,8 @@ const DifficultySettings = (props: IDifficultyProps): JSX.Element => {
 
   return (
     <SettingRow
-      label="Difficulty settings"
-      hint="Friend selection, rank advancement, penalties and takebacks."
+      label={t("settings.difficulty.label")}
+      hint={t("settings.difficulty.hint")}
     >
       <SettingButton
         onClick={(evt) => {
@@ -240,11 +256,11 @@ const DifficultySettings = (props: IDifficultyProps): JSX.Element => {
           setModalOpen(true);
         }}
       >
-        Open
+        {t("settings.open")}
       </SettingButton>
       <SettingsModal
-        title="Difficulty settings"
-        subtitle="Friend selection, rank advancement, point visibility, penalties and takebacks."
+        title={t("settings.difficulty.label")}
+        subtitle={t("settings.difficulty.subtitle")}
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
       >
@@ -260,6 +276,7 @@ interface IDeckSettings {
 }
 
 const DeckSettings = (props: IDeckSettings): JSX.Element => {
+  const { t } = useTranslation();
   const [modalOpen, setModalOpen] = React.useState<boolean>(false);
   const isNotDefault = (d: Deck): boolean =>
     !(d.min === "2" && !d.exclude_big_joker && !d.exclude_small_joker);
@@ -299,7 +316,7 @@ const DeckSettings = (props: IDeckSettings): JSX.Element => {
         >
           <div className="mb-2 flex items-center justify-between">
             <span className="text-sm font-semibold text-[var(--text-primary)]">
-              Deck {i + 1}
+              {t("settings.deck.name", { n: i + 1 })}
             </span>
             <span
               className={
@@ -307,12 +324,14 @@ const DeckSettings = (props: IDeckSettings): JSX.Element => {
                 (isNotDefault(d) ? " sj-chip-accent" : "")
               }
             >
-              {isNotDefault(d) ? "modified" : "standard"}
+              {isNotDefault(d)
+                ? t("settings.deck.modified")
+                : t("settings.deck.standard")}
             </span>
           </div>
           <div className="flex flex-col gap-2">
             <label className="flex items-center justify-between gap-2 text-sm text-[var(--text-primary)]">
-              <span>Include HJ (big joker)</span>
+              <span>{t("settings.deck.includeBigJoker")}</span>
               <input
                 type="checkbox"
                 className="h-4 w-4 accent-[var(--accent)]"
@@ -326,7 +345,7 @@ const DeckSettings = (props: IDeckSettings): JSX.Element => {
               />
             </label>
             <label className="flex items-center justify-between gap-2 text-sm text-[var(--text-primary)]">
-              <span>Include LJ (small joker)</span>
+              <span>{t("settings.deck.includeSmallJoker")}</span>
               <input
                 type="checkbox"
                 className="h-4 w-4 accent-[var(--accent)]"
@@ -340,7 +359,7 @@ const DeckSettings = (props: IDeckSettings): JSX.Element => {
               />
             </label>
             <label className="flex items-center justify-between gap-2 text-sm text-[var(--text-primary)]">
-              <span>Minimum card</span>
+              <span>{t("settings.deck.minCard")}</span>
               <SettingSelect
                 className="!min-w-[5rem] sm:!min-w-[5rem]"
                 value={d.min}
@@ -363,8 +382,8 @@ const DeckSettings = (props: IDeckSettings): JSX.Element => {
 
   return (
     <SettingRow
-      label="More deck customization"
-      hint="Per-deck jokers and minimum card (short decks)."
+      label={t("settings.deckCustomization.label")}
+      hint={t("settings.deckCustomization.hint")}
     >
       <SettingButton
         onClick={(evt) => {
@@ -372,11 +391,11 @@ const DeckSettings = (props: IDeckSettings): JSX.Element => {
           setModalOpen(true);
         }}
       >
-        Open
+        {t("settings.open")}
       </SettingButton>
       <SettingsModal
-        title="Deck customization"
-        subtitle="Configure jokers and the minimum card for each deck."
+        title={t("settings.deckCustomization.title")}
+        subtitle={t("settings.deckCustomization.subtitle")}
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
       >
@@ -395,8 +414,9 @@ interface ITractorRequirementsProps {
 const TractorRequirementsE = (
   props: ITractorRequirementsProps,
 ): JSX.Element => {
+  const { t } = useTranslation();
   return (
-    <SettingRow label="Tractor requirements">
+    <SettingRow label={t("settings.tractorRequirements")}>
       <div className="flex flex-wrap items-center gap-2 text-sm text-[var(--text-primary)]">
         <SettingInput
           type="number"
@@ -411,7 +431,7 @@ const TractorRequirementsE = (
           min="2"
           max={props.numDecks}
         />
-        <span>cards wide by</span>
+        <span>{t("settings.tractorRequirements.wide")}</span>
         <SettingInput
           type="number"
           className="!w-16"
@@ -425,7 +445,7 @@ const TractorRequirementsE = (
           min="2"
           max="12"
         />
-        <span>tuples long</span>
+        <span>{t("settings.tractorRequirements.long")}</span>
       </div>
     </SettingRow>
   );
@@ -436,11 +456,12 @@ interface IScoringSettings {
   decks: Deck[];
 }
 const ScoringSettings = (props: IScoringSettings): JSX.Element => {
+  const { t } = useTranslation();
   const [modalOpen, setModalOpen] = React.useState<boolean>(false);
   return (
     <SettingRow
-      label="Scoring settings"
-      hint="Step size, deadzone and level thresholds."
+      label={t("settings.scoring.label")}
+      hint={t("settings.scoring.hint")}
     >
       <SettingButton
         onClick={(evt) => {
@@ -448,11 +469,11 @@ const ScoringSettings = (props: IScoringSettings): JSX.Element => {
           setModalOpen(true);
         }}
       >
-        Open
+        {t("settings.open")}
       </SettingButton>
       <SettingsModal
-        title="Scoring settings"
-        subtitle="Tune the point thresholds and how many levels each team gains."
+        title={t("settings.scoring.label")}
+        subtitle={t("settings.scoring.subtitle")}
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
       >
@@ -488,107 +509,107 @@ interface IUncommonSettings {
 }
 
 const UncommonSettings = (props: IUncommonSettings): JSX.Element => {
+  const { t } = useTranslation();
   const [modalOpen, setModalOpen] = React.useState<boolean>(false);
   const s = (
     <>
-      <SettingRow label="Game shadowing policy">
+      <SettingRow label={t("settings.shadowing")}>
         <SettingSelect
           value={props.state.propagated.game_shadowing_policy}
           onChange={props.setGameShadowingPolicy}
         >
           <option value="AllowMultipleSessions">
-            Allow players to be shadowed by joining with the same name
+            {t("settings.shadowing.AllowMultipleSessions")}
           </option>
           <option value="SingleSessionOnly">
-            Do not allow players to be shadowed
+            {t("settings.shadowing.SingleSessionOnly")}
           </option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Game start policy">
+      <SettingRow label={t("settings.gameStart")}>
         <SettingSelect
           value={props.state.propagated.game_start_policy}
           onChange={props.setGameStartPolicy}
         >
           <option value="AllowAnyPlayer">
-            Allow any player to start a game
+            {t("settings.gameStart.AllowAnyPlayer")}
           </option>
           <option value="AllowLandlordOnly">
-            Allow only landlord to start a game
+            {t("settings.gameStart.AllowLandlordOnly")}
           </option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Landlord selection from bid">
+      <SettingRow label={t("settings.firstLandlord")}>
         <SettingSelect
           value={props.state.propagated.first_landlord_selection_policy}
           onChange={props.setFirstLandlordSelectionPolicy}
         >
           <option value="ByWinningBid">
-            Winning bid decides both landlord and trump
+            {t("settings.firstLandlord.ByWinningBid")}
           </option>
           <option value="ByFirstBid">
-            First bid decides landlord, winning bid decides trump
+            {t("settings.firstLandlord.ByFirstBid")}
           </option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Trump policy for cards revealed from the bottom">
+      <SettingRow label={t("settings.kittyBid")}>
         <SettingSelect
           value={props.state.propagated.kitty_bid_policy}
           onChange={props.setKittyBidPolicy}
         >
-          <option value="FirstCard">First card revealed</option>
+          <option value="FirstCard">{t("settings.kittyBid.FirstCard")}</option>
           <option value="FirstCardOfLevelOrHighest">
-            First card revealed of the appropriate rank
+            {t("settings.kittyBid.FirstCardOfLevelOrHighest")}
           </option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Bid policy">
+      <SettingRow label={t("settings.bidPolicy")}>
         <SettingSelect
           value={props.state.propagated.bid_policy}
           onChange={props.setBidPolicy}
         >
           <option value="JokerOrHigherSuit">
-            Joker or higher suit bids to outbid non-joker bids with the same
-            number of cards
+            {t("settings.bidPolicy.JokerOrHigherSuit")}
           </option>
           <option value="JokerOrGreaterLength">
-            Joker bids to outbid non-joker bids with the same number of cards
+            {t("settings.bidPolicy.JokerOrGreaterLength")}
           </option>
           <option value="GreaterLength">
-            All bids must have more cards than the previous bids
+            {t("settings.bidPolicy.GreaterLength")}
           </option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Bid reinforcement policy">
+      <SettingRow label={t("settings.bidReinforcement")}>
         <SettingSelect
           value={props.state.propagated.bid_reinforcement_policy}
           onChange={props.setBidReinforcementPolicy}
         >
           <option value="ReinforceWhileWinning">
-            The current winning bid can be reinforced
+            {t("settings.bidReinforcement.ReinforceWhileWinning")}
           </option>
           <option value="ReinforceWhileEquivalent">
-            A bid can be reinforced after it is overturned
+            {t("settings.bidReinforcement.ReinforceWhileEquivalent")}
           </option>
           <option value="OverturnOrReinforceWhileWinning">
-            The current winning bid can be overturned by the same bidder
+            {t("settings.bidReinforcement.OverturnOrReinforceWhileWinning")}
           </option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Joker bid policy">
+      <SettingRow label={t("settings.jokerBid")}>
         <SettingSelect
           value={props.state.propagated.joker_bid_policy}
           onChange={props.setJokerBidPolicy}
         >
           <option value="BothTwoOrMore">
-            At least two jokers (or number of decks) to bid no trump
+            {t("settings.jokerBid.BothTwoOrMore")}
           </option>
           <option value="BothNumDecks">
-            All the low or high jokers to bid no trump
+            {t("settings.jokerBid.BothNumDecks")}
           </option>
           <option value="LJNumDecksHJNumDecksLessOne">
-            All the low jokers or all but one high joker to bid no trump
+            {t("settings.jokerBid.LJNumDecksHJNumDecksLessOne")}
           </option>
-          <option value="Disabled">No trump / joker bids disabled</option>
+          <option value="Disabled">{t("settings.jokerBid.Disabled")}</option>
         </SettingSelect>
       </SettingRow>
       <TractorRequirementsE
@@ -597,25 +618,23 @@ const UncommonSettings = (props: IUncommonSettings): JSX.Element => {
         onChange={(req) => props.setTractorRequirements(req)}
       />
       {props.numDecksEffective >= 4 && (
-        <SettingRow
-          label="Bomb cards"
-          hint="4+ identical cards beat any play of the same size."
-        >
+        <SettingRow label={t("settings.bombs")} hint={t("settings.bombs.hint")}>
           <SettingSelect
             value={props.state.propagated.bomb_policy ?? "NoBombs"}
             onChange={props.setBombPolicy}
           >
-            <option value="NoBombs">Disabled</option>
-            <option value="AllowBombs">
-              Enabled (any suit, no suit-following required)
-            </option>
+            <option value="NoBombs">{t("settings.disabled")}</option>
+            <option value="AllowBombs">{t("settings.bombs.AllowBombs")}</option>
             <option value="AllowBombsSuitFollowing">
-              Enabled (must follow suit)
+              {t("settings.bombs.AllowBombsSuitFollowing")}
             </option>
           </SettingSelect>
         </SettingRow>
       )}
-      <SettingRow label="Rainbow tricks" hint="Same rank across ≥4 suits.">
+      <SettingRow
+        label={t("settings.rainbows")}
+        hint={t("settings.rainbows.hint")}
+      >
         <SettingSelect
           value={
             props.state.propagated.compound_formats?.rainbows != null
@@ -634,12 +653,12 @@ const UncommonSettings = (props: IUncommonSettings): JSX.Element => {
             }
           }}
         >
-          <option value="disabled">Disabled</option>
-          <option value="enabled">Enabled</option>
+          <option value="disabled">{t("settings.disabled")}</option>
+          <option value="enabled">{t("settings.enabled")}</option>
         </SettingSelect>
         {props.state.propagated.compound_formats?.rainbows != null && (
           <label className="flex items-center gap-1.5 text-sm text-[var(--text-secondary)]">
-            Min cards
+            {t("settings.rainbows.minCards")}
             <SettingInput
               type="number"
               className="!w-16"
@@ -655,7 +674,7 @@ const UncommonSettings = (props: IUncommonSettings): JSX.Element => {
           </label>
         )}
       </SettingRow>
-      <SettingRow label="Should reveal kitty at end of game">
+      <SettingRow label={t("settings.revealKitty")}>
         <SettingSelect
           value={
             props.state.propagated.should_reveal_kitty_at_end_of_game
@@ -664,59 +683,49 @@ const UncommonSettings = (props: IUncommonSettings): JSX.Element => {
           }
           onChange={props.setShouldRevealKittyAtEndOfGame}
         >
-          <option value="hide">
-            Do not reveal contents of the kitty at the end of the game in chat
-          </option>
-          <option value="show">
-            Reveal contents of the kitty at the end of the game in chat
-          </option>
+          <option value="hide">{t("settings.revealKitty.hide")}</option>
+          <option value="show">{t("settings.revealKitty.show")}</option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Show player which defeats throw">
+      <SettingRow label={t("settings.throwHalting")}>
         <SettingSelect
           value={
             props.state.propagated.hide_throw_halting_player ? "hide" : "show"
           }
           onChange={props.setHideThrowHaltingPlayer}
         >
-          <option value="hide">
-            Hide the player who defeats a potential throw
-          </option>
-          <option value="show">
-            Show the player who defeats a potential throw
-          </option>
+          <option value="hide">{t("settings.throwHalting.hide")}</option>
+          <option value="show">{t("settings.throwHalting.show")}</option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Jacks variation">
+      <SettingRow label={t("settings.jackVariation")}>
         <SettingSelect
           value={props.state.propagated.jack_variation}
           onChange={props.setJackVariation}
         >
           <option value="SingleJack">
-            Winning the last trick with a single J will set the leader&apos;s
-            team to rank 2
+            {t("settings.jackVariation.SingleJack")}
           </option>
-          <option value="Disabled">Disable the J variation</option>
+          <option value="Disabled">
+            {t("settings.jackVariation.Disabled")}
+          </option>
         </SettingSelect>
       </SettingRow>
     </>
   );
   return (
-    <SettingRow
-      label="More game settings"
-      hint="Bidding, kitty, throws, bombs and other rule tweaks."
-    >
+    <SettingRow label={t("settings.more.label")} hint={t("settings.more.hint")}>
       <SettingButton
         onClick={(evt) => {
           evt.preventDefault();
           setModalOpen(true);
         }}
       >
-        Open
+        {t("settings.open")}
       </SettingButton>
       <SettingsModal
-        title="More game settings"
-        subtitle="Less common rule tweaks for bidding, the kitty, throws and bombs."
+        title={t("settings.more.label")}
+        subtitle={t("settings.more.subtitle")}
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
       >
@@ -1293,21 +1302,26 @@ const Initialize = (props: IProps): JSX.Element => {
       </div>
       <div className="game-settings">
         <h2 className="mb-3 text-xl font-bold tracking-tight text-[var(--text-on-felt)]">
-          Game settings
+          {t("settings.title")}
         </h2>
 
         <SettingsSection
-          title="Players & teams"
-          subtitle="Pick the game mode and, for Finding Friends, the team size."
+          title={t("settings.section.players.title")}
+          subtitle={t("settings.section.players.subtitle")}
         >
-          <SettingRow label="Game mode" htmlFor="game-mode-selector">
+          <SettingRow
+            label={t("settings.gameMode")}
+            htmlFor="game-mode-selector"
+          >
             <SettingSelect
               id="game-mode-selector"
               value={modeAsString}
               onChange={setGameMode}
             >
-              <option value="Tractor">Tractor</option>
-              <option value="FindingFriends">Finding Friends</option>
+              <option value="Tractor">{t("app.title.tractor")}</option>
+              <option value="FindingFriends">
+                {t("app.title.findingFriends")}
+              </option>
             </SettingSelect>
           </SettingRow>
           {props.state.propagated.game_mode !== "Tractor" ? (
@@ -1338,8 +1352,8 @@ const Initialize = (props: IProps): JSX.Element => {
         </SettingsSection>
 
         <SettingsSection
-          title="Decks & kitty"
-          subtitle="How many decks are in play and how the bottom cards work."
+          title={t("settings.section.decks.title")}
+          subtitle={t("settings.section.decks.subtitle")}
         >
           <NumDecksSelector
             numPlayers={props.state.propagated.players.length}
@@ -1361,7 +1375,7 @@ const Initialize = (props: IProps): JSX.Element => {
             }
           />
           <SettingRow
-            label="Bids after cards are exchanged from the bottom"
+            label={t("settings.kittyTheft")}
             htmlFor="kitty-theft-selector"
           >
             <SettingSelect
@@ -1369,18 +1383,22 @@ const Initialize = (props: IProps): JSX.Element => {
               value={props.state.propagated.kitty_theft_policy}
               onChange={setKittyTheftPolicy}
             >
-              <option value="AllowKittyTheft">Allowed</option>
-              <option value="NoKittyTheft">Not allowed</option>
+              <option value="AllowKittyTheft">
+                {t("settings.kittyTheft.AllowKittyTheft")}
+              </option>
+              <option value="NoKittyTheft">
+                {t("settings.kittyTheft.NoKittyTheft")}
+              </option>
             </SettingSelect>
           </SettingRow>
         </SettingsSection>
 
         <SettingsSection
-          title="Gameplay rules"
-          subtitle="How tricks, protections and throws are evaluated."
+          title={t("settings.section.gameplay.title")}
+          subtitle={t("settings.section.gameplay.subtitle")}
         >
           <SettingRow
-            label="Card protection policy"
+            label={t("settings.trickDraw")}
             htmlFor="trick-draw-selector"
           >
             <SettingSelect
@@ -1388,24 +1406,27 @@ const Initialize = (props: IProps): JSX.Element => {
               value={props.state.propagated.trick_draw_policy}
               onChange={setTrickDrawPolicy}
             >
-              <option value="NoProtections">No protections</option>
+              <option value="NoProtections">
+                {t("settings.trickDraw.NoProtections")}
+              </option>
               <option value="LongerTuplesProtected">
-                Longer tuple (triple) is protected from shorter (pair)
+                {t("settings.trickDraw.LongerTuplesProtected")}
               </option>
               <option value="OnlyDrawTractorOnTractor">
-                Only tractors can draw tractors
+                {t("settings.trickDraw.OnlyDrawTractorOnTractor")}
               </option>
               <option value="LongerTuplesProtectedAndOnlyDrawTractorOnTractor">
-                Longer tuples are protected from shorter, and only tractors can
-                draw tractors
+                {t(
+                  "settings.trickDraw.LongerTuplesProtectedAndOnlyDrawTractorOnTractor",
+                )}
               </option>
               <option value="NoFormatBasedDraw">
-                No format-based requirements (pairs do not draw pairs)
+                {t("settings.trickDraw.NoFormatBasedDraw")}
               </option>
             </SettingSelect>
           </SettingRow>
           <SettingRow
-            label="Multi-throw evaluation policy"
+            label={t("settings.throwEvaluation")}
             htmlFor="throw-eval-selector"
           >
             <SettingSelect
@@ -1413,22 +1434,20 @@ const Initialize = (props: IProps): JSX.Element => {
               value={props.state.propagated.throw_evaluation_policy}
               onChange={setThrowEvaluationPolicy}
             >
-              <option value="All">
-                Subsequent throw must beat all cards to win
-              </option>
+              <option value="All">{t("settings.throwEvaluation.All")}</option>
               <option value="Highest">
-                Subsequent throw must beat highest card to win
+                {t("settings.throwEvaluation.Highest")}
               </option>
               <option value="TrickUnitLength">
-                Subsequent throw must beat largest component to win
+                {t("settings.throwEvaluation.TrickUnitLength")}
               </option>
             </SettingSelect>
           </SettingRow>
         </SettingsSection>
 
         <SettingsSection
-          title="Scoring & advanced"
-          subtitle="Open these panels to fine-tune scoring and less common rules."
+          title={t("settings.section.advanced.title")}
+          subtitle={t("settings.section.advanced.subtitle")}
         >
           <ScoringSettings state={props.state} decks={decks} />
           <UncommonSettings
@@ -1466,8 +1485,8 @@ const Initialize = (props: IProps): JSX.Element => {
             setBidTakebackPolicy={setBidTakebackPolicy}
           />
           <SettingRow
-            label="Game visibility"
-            hint="Public games are listed for anyone to join."
+            label={t("settings.visibility")}
+            hint={t("settings.visibility.hint")}
             htmlFor="visibility-selector"
           >
             <SettingSelect
@@ -1475,15 +1494,19 @@ const Initialize = (props: IProps): JSX.Element => {
               value={props.state.propagated.game_visibility}
               onChange={setGameVisibility}
             >
-              <option value={"Unlisted"}>Unlisted</option>
-              <option value={"Public"}>Public</option>
+              <option value={"Unlisted"}>
+                {t("settings.visibility.Unlisted")}
+              </option>
+              <option value={"Public"}>
+                {t("settings.visibility.Public")}
+              </option>
             </SettingSelect>
           </SettingRow>
         </SettingsSection>
 
         <SettingsSection
-          title="Continuation settings"
-          subtitle="Set the starting leader and your current rank."
+          title={t("settings.section.continuation.title")}
+          subtitle={t("settings.section.continuation.subtitle")}
         >
           <LandlordSelector
             players={props.state.propagated.players}
@@ -1505,20 +1528,20 @@ const Initialize = (props: IProps): JSX.Element => {
         </SettingsSection>
 
         <SettingsSection
-          title="Misc"
-          subtitle="Cosmetic options and saving / loading settings."
+          title={t("settings.section.misc.title")}
+          subtitle={t("settings.section.misc.subtitle")}
         >
           <SettingRow
-            label="Landlord label"
+            label={t("settings.landlordLabel")}
             hint={
               <>
-                Currently:{" "}
+                {t("settings.landlordLabel.currently")}{" "}
                 <span className="font-semibold text-[var(--text-primary)]">
                   {props.state.propagated.landlord_emoji !== null &&
                   props.state.propagated.landlord_emoji !== undefined &&
                   props.state.propagated.landlord_emoji !== ""
                     ? props.state.propagated.landlord_emoji
-                    : "(declarer)"}
+                    : t("play.declarerMark")}
                 </span>
               </>
             }
@@ -1528,7 +1551,9 @@ const Initialize = (props: IProps): JSX.Element => {
                 setShowPicker(!showPicker);
               }}
             >
-              {showPicker ? "Hide" : "Pick"}
+              {showPicker
+                ? t("settings.landlordLabel.hide")
+                : t("settings.landlordLabel.pick")}
             </SettingButton>
             <SettingButton
               disabled={props.state.propagated.landlord_emoji == null}
@@ -1536,7 +1561,7 @@ const Initialize = (props: IProps): JSX.Element => {
                 send({ Action: { SetLandlordEmoji: null } });
               }}
             >
-              Default
+              {t("settings.landlordLabel.default")}
             </SettingButton>
           </SettingRow>
           {showPicker ? (
@@ -1548,32 +1573,32 @@ const Initialize = (props: IProps): JSX.Element => {
             </React.Suspense>
           ) : null}
           <SettingRow
-            label="Setting management"
-            hint="Save the current settings to your browser, or restore them."
+            label={t("settings.manage")}
+            hint={t("settings.manage.hint")}
           >
             <SettingButton
               data-tooltip-id="saveTip"
-              data-tooltip-content="Save game settings"
+              data-tooltip-content={t("settings.manage.saveTip")}
               onClick={saveGameSettings}
             >
-              Save
+              {t("settings.manage.save")}
             </SettingButton>
             <Tooltip id="saveTip" place="top" />
             <SettingButton
               data-tooltip-id="loadTip"
-              data-tooltip-content={"Load saved game settings"}
+              data-tooltip-content={t("settings.manage.loadTip")}
               onClick={loadGameSettings}
             >
-              Load
+              {t("settings.manage.load")}
             </SettingButton>
             <Tooltip id="loadTip" place="top" />
             <SettingButton
               data-tooltip-id="resetTip"
-              data-tooltip-content="Reset game settings to defaults"
+              data-tooltip-content={t("settings.manage.resetTip")}
               data-ti="resetTip"
               onClick={resetGameSettings}
             >
-              Reset
+              {t("settings.manage.reset")}
             </SettingButton>
             <Tooltip id="resetTip" place="top" />
           </SettingRow>

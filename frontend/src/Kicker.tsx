@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Player } from "./gen-types";
+import { useTranslation } from "./i18n";
 
 import type { JSX } from "react";
 
@@ -8,6 +9,7 @@ interface IProps {
   players: Player[];
 }
 const Kicker = (props: IProps): JSX.Element => {
+  const { t } = useTranslation();
   const [selection, setSelection] = React.useState<number | null>(null);
 
   const handleChange = (e: React.ChangeEvent<HTMLSelectElement>): void => {
@@ -16,12 +18,12 @@ const Kicker = (props: IProps): JSX.Element => {
 
   return (
     <label className="kicker flex items-center gap-2 text-sm text-[var(--text-on-felt-soft)]">
-      <span>Kick player</span>
+      <span>{t("lobby.kick.label")}</span>
       <select
         className="sj-input !min-h-[40px] !py-1"
         value={selection === null ? "" : selection}
         onChange={handleChange}
-        aria-label="Kick player"
+        aria-label={t("lobby.kick.label")}
       >
         <option value="" />
         {props.players.map((player) => (
@@ -42,7 +44,7 @@ const Kicker = (props: IProps): JSX.Element => {
         }}
         disabled={selection === null}
       >
-        Kick
+        {t("lobby.kick")}
       </button>
     </label>
   );

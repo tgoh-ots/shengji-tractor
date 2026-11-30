@@ -2,6 +2,7 @@ import * as React from "react";
 import styled from "styled-components";
 import IconButton from "./IconButton";
 import PaperPlane from "./icons/PaperPlane";
+import { useTranslation } from "./i18n";
 
 import type { JSX } from "react";
 
@@ -45,6 +46,7 @@ interface IProps {
   onSubmit: (value: string) => void;
 }
 const ChatInput = (props: IProps): JSX.Element => {
+  const { t } = useTranslation();
   const [draft, setDraft] = React.useState<string>("");
   const handleSubmit = (event: React.SyntheticEvent): void => {
     event.preventDefault();
@@ -61,13 +63,13 @@ const ChatInput = (props: IProps): JSX.Element => {
       <ChatBox>
         <Input
           type="text"
-          placeholder="Type a message…"
+          placeholder={t("chat.placeholder")}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
         />
         <IconButton
           type="submit"
-          aria-label="Send message"
+          aria-label={t("chat.send")}
           style={{
             opacity: disabled ? 0 : 1,
             transform: disabled ? "translate(0.5em, 0)" : "none",

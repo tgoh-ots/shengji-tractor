@@ -282,7 +282,7 @@ const Players = (props: IProps): JSX.Element => {
                           send({ Action: { MakeObserver: player.id } });
                         }
                       }}
-                      title="Make observer"
+                      title={t("lobby.makeObserver")}
                     >
                       ✔️
                     </span>
@@ -319,7 +319,7 @@ const Players = (props: IProps): JSX.Element => {
                         send({ Action: { MakePlayer: player.id } });
                       }
                     }}
-                    title="Make player"
+                    title={t("lobby.makePlayer")}
                   >
                     💤
                   </span>

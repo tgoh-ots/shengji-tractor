@@ -3,6 +3,7 @@ import InlineCard from "./InlineCard";
 import classNames from "classnames";
 import ArrayUtil from "./util/array";
 import { BroadcastMessage } from "./gen-types";
+import { TranslateFn, useTranslation } from "./i18n";
 
 import type { JSX } from "react";
 
@@ -13,13 +14,13 @@ export interface Message {
   from_game?: boolean;
 }
 
-const renderMessage = (message: Message): JSX.Element => {
+const renderMessage = (message: Message, t: TranslateFn): JSX.Element => {
   const variant = message.data?.variant;
   switch (variant?.type) {
     case "MadeBid":
       return (
         <span>
-          {message.data?.actor_name} bid{" "}
+          {message.data?.actor_name} {t("chat.bid")}{" "}
           {ArrayUtil.range(variant.count, (i) => (
             <InlineCard card={variant.card} key={i} />
           ))}
@@ -28,7 +29,7 @@ const renderMessage = (message: Message): JSX.Element => {
     case "PlayedCards":
       return (
         <span>
-          {message.data?.actor_name} played{" "}
+          {message.data?.actor_name} {t("chat.played")}{" "}
           {variant.cards.map((card, i) => (
             <InlineCard card={card} key={i} />
           ))}
@@ -40,11 +41,11 @@ const renderMessage = (message: Message): JSX.Element => {
           {variant.cards.map((card, i) => (
             <InlineCard card={card} key={i} />
           ))}{" "}
-          in kitty
+          {t("chat.inKitty")}
         </span>
       );
     case "GameScoringParametersChanged":
-      return renderScoringMessage(message);
+      return renderScoringMessage(message, t);
     case "BotChat":
       // Render as if the bot typed it: "<bot name>: <text>".
       return (
@@ -57,7 +58,10 @@ const renderMessage = (message: Message): JSX.Element => {
   }
 };
 
-const renderScoringMessage = (message: Message): JSX.Element => {
+const renderScoringMessage = (
+  message: Message,
+  t: TranslateFn,
+): JSX.Element => {
   const changes = [];
   const variant = message.data?.variant;
   if (variant?.type === "GameScoringParametersChanged") {
@@ -67,7 +71,9 @@ const renderScoringMessage = (message: Message): JSX.Element => {
     ) {
       changes.push(
         <span key={changes.length}>
-          step size: {variant.parameters.step_size_per_deck} pts per deck
+          {t("chat.scoring.stepSize", {
+            n: variant.parameters.step_size_per_deck,
+          })}
         </span>,
       );
     }
@@ -76,7 +82,9 @@ const renderScoringMessage = (message: Message): JSX.Element => {
     ) {
       changes.push(
         <span key={changes.length}>
-          non-leveling steps: {variant.parameters.deadzone_size}{" "}
+          {t("chat.scoring.deadzone", {
+            n: variant.parameters.deadzone_size,
+          })}{" "}
         </span>,
       );
     }
@@ -86,8 +94,9 @@ const renderScoringMessage = (message: Message): JSX.Element => {
     ) {
       changes.push(
         <span key={changes.length}>
-          steps to turnover:{" "}
-          {variant.parameters.num_steps_to_non_landlord_turnover}{" "}
+          {t("chat.scoring.turnover", {
+            n: variant.parameters.num_steps_to_non_landlord_turnover,
+          })}{" "}
         </span>,
       );
     }
@@ -96,7 +105,7 @@ const renderScoringMessage = (message: Message): JSX.Element => {
       if (adj !== variant.old_parameters.step_adjustments[k]) {
         changes.push(
           <span key={changes.length}>
-            step size adjustment for {k} decks set to {adj}{" "}
+            {t("chat.scoring.adjustmentSet", { decks: k, value: adj })}{" "}
           </span>,
         );
       }
@@ -105,7 +114,9 @@ const renderScoringMessage = (message: Message): JSX.Element => {
       const adj = variant.parameters.step_adjustments[k];
       if (adj === undefined || adj === null || adj === 0) {
         changes.push(
-          <span key={changes.length}>adjustment for {k} decks removed </span>,
+          <span key={changes.length}>
+            {t("chat.scoring.adjustmentRemoved", { decks: k })}{" "}
+          </span>,
         );
       }
     }
@@ -128,7 +139,7 @@ const renderScoringMessage = (message: Message): JSX.Element => {
     }
     return (
       <span>
-        {message.data?.actor_name} updated the scoring parameters: {changes}
+        {message.data?.actor_name} {t("chat.scoring.updated")} {changes}
       </span>
     );
   } else {
@@ -141,6 +152,7 @@ interface IProps {
 }
 const ChatMessage = (props: IProps): JSX.Element => {
   const { message } = props;
+  const { t } = useTranslation();
   return (
     <>
       {message.data?.variant.type === "StartingGame" ? (
@@ -158,9 +170,11 @@ const ChatMessage = (props: IProps): JSX.Element => {
         {/* BotChat already renders "<bot name>: <text>" itself, so don't
             prepend the broadcast "GAME: " prefix in that case. */}
         {"from" in message && message.data?.variant.type !== "BotChat" && (
-          <span>{message.from}: </span>
+          <span>
+            {message.from_game ? t("chat.gameSender") : message.from}:{" "}
+          </span>
         )}
-        {renderMessage(message)}
+        {renderMessage(message, t)}
       </p>
     </>
   );

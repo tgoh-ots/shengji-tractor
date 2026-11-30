@@ -2,6 +2,7 @@ import { AppState } from "./AppStateProvider";
 import beep from "./beep";
 import { GameMessage } from "./gen-types";
 import { Message } from "./ChatMessage";
+import { translate } from "./i18n";
 
 const truncate =
   (length: number) =>
@@ -142,7 +143,7 @@ const readyCheckHandler = (
     if (now - lastReadyChecked >= 1000) {
       beep(3, 261.63, 200);
       lastReadyChecked = now;
-      if (confirm("Are you ready to start the game?")) {
+      if (confirm(translate("lobby.readyCheck.confirm"))) {
         send("Ready");
       }
     }

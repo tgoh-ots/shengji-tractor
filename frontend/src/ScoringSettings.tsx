@@ -3,6 +3,7 @@ import { GameScoringParameters, Deck, ScoreSegment } from "./gen-types";
 import { WebsocketContext } from "./WebsocketProvider";
 import { useEngine } from "./useEngine";
 import { explainScoringCache, getExplainScoringKey } from "./util/cachePrefill";
+import { useTranslation } from "./i18n";
 
 import type { JSX } from "react";
 
@@ -14,6 +15,7 @@ interface IProps {
 export const GameScoringSettings = (props: IProps): JSX.Element => {
   const { send } = React.useContext(WebsocketContext);
   const engine = useEngine();
+  const { t } = useTranslation();
   const [highlighted, setHighlighted] = React.useState<number | null>(null);
   const [scoreTransitions, setScoreTransitions] = React.useState<any[]>([]);
   const [bonusScoreTransitions, setBonusScoreTransitions] = React.useState<
@@ -101,7 +103,7 @@ export const GameScoringSettings = (props: IProps): JSX.Element => {
   if (isLoading) {
     return (
       <>
-        <div>Loading scoring settings...</div>
+        <div>{t("scoring.loading")}</div>
       </>
     );
   }
@@ -164,12 +166,15 @@ export const GameScoringSettings = (props: IProps): JSX.Element => {
   }
 
   const text = (idx: number): JSX.Element => {
-    let txt = "Attacking team wins, but doesn't level up.";
+    let txt = t("scoring.attackingWinsNoLevel");
     const segment = scoreSegments[idx];
     if (segment.segment.results.landlord_won) {
-      txt = `Defending team wins, and goes up ${
-        segment.segment.results.landlord_delta
-      } level${segment.segment.results.landlord_delta === 1 ? "" : "s"}.`;
+      txt = t(
+        segment.segment.results.landlord_delta === 1
+          ? "scoring.defendingWinsOne"
+          : "scoring.defendingWinsMany",
+        { n: segment.segment.results.landlord_delta },
+      );
       if (segment.bonusSegment !== null) {
         txt += ` If the team is unexpectedly small, they go up ${
           segment.bonusSegment.results.landlord_delta
@@ -178,9 +183,12 @@ export const GameScoringSettings = (props: IProps): JSX.Element => {
         }.`;
       }
     } else if (segment.segment.results.non_landlord_delta > 0) {
-      txt = `Attacking team wins, and goes up ${
-        segment.segment.results.non_landlord_delta
-      } level${segment.segment.results.non_landlord_delta === 1 ? "" : "s"}.`;
+      txt = t(
+        segment.segment.results.non_landlord_delta === 1
+          ? "scoring.attackingWinsOne"
+          : "scoring.attackingWinsMany",
+        { n: segment.segment.results.non_landlord_delta },
+      );
     }
     return <>{txt}</>;
   };
@@ -241,14 +249,14 @@ export const GameScoringSettings = (props: IProps): JSX.Element => {
           {highlighted !== null ? (
             <p> {text(highlighted)}</p>
           ) : (
-            <p>Hover over the scores above for more details.</p>
+            <p>{t("scoring.hover")}</p>
           )}
         </div>
         <div>
-          <label>Step size: {stepSize} points</label>
+          <label>{t("scoring.stepSize", { n: stepSize })}</label>
         </div>
         <div>
-          <label>Base step size: </label>
+          <label>{t("scoring.baseStepSize")}</label>
           <select
             value={`${props.params.step_size_per_deck * props.decks.length}`}
             onChange={(evt) => {
@@ -265,12 +273,10 @@ export const GameScoringSettings = (props: IProps): JSX.Element => {
               <option key={idx}>{ss}</option>
             ))}
           </select>{" "}
-          (default: {20 * props.decks.length})
+          {t("scoring.defaultValue", { value: 20 * props.decks.length })}
         </div>
         <div>
-          <label>
-            Adjustment to step size for {props.decks.length} decks:{" "}
-          </label>
+          <label>{t("scoring.adjustment", { n: props.decks.length })}</label>
           <select
             value={
               props.params.step_adjustments[props.decks.length] !== undefined
@@ -292,17 +298,19 @@ export const GameScoringSettings = (props: IProps): JSX.Element => {
               }
             }}
           >
-            <option key="none">none</option>
+            <option key="none" value="none">
+              {t("scoring.none")}
+            </option>
             {Array((props.params.step_size_per_deck * props.decks.length) / 5)
               .fill(undefined)
               .map((_, idx) => (
                 <option key={idx}>{(idx + 1) * 5}</option>
               ))}
           </select>{" "}
-          (default: none)
+          {t("scoring.defaultValue", { value: t("scoring.none") })}
         </div>
         <div>
-          <label>Number of steps where nobody gains a level: </label>
+          <label>{t("scoring.deadzone")}</label>
           <select
             value={`${props.params.deadzone_size}`}
             onChange={(evt) => {
@@ -320,10 +328,10 @@ export const GameScoringSettings = (props: IProps): JSX.Element => {
                 <option key={idx}>{idx}</option>
               ))}
           </select>{" "}
-          (default: 1)
+          {t("scoring.defaultValue", { value: 1 })}
         </div>
         <div>
-          <label>Number of steps for the attacking team to win: </label>
+          <label>{t("scoring.turnover")}</label>
           <select
             value={`${props.params.num_steps_to_non_landlord_turnover}`}
             onChange={(evt) => {
@@ -346,7 +354,7 @@ export const GameScoringSettings = (props: IProps): JSX.Element => {
                 <option key={idx + 1}>{idx + 1}</option>
               ))}
           </select>{" "}
-          (default: 2)
+          {t("scoring.defaultValue", { value: 2 })}
         </div>
         <div>
           <label>Grant a bonus level for unexpectedly small team</label>{" "}

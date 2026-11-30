@@ -1,5 +1,6 @@
 import * as React from "react";
 import { SettingRow, SettingSelect } from "./SettingsWidgets";
+import { useTranslation } from "./i18n";
 
 import type { JSX } from "react";
 
@@ -14,8 +15,9 @@ interface IProps {
 const allRanks = [
   '2', '3', '4', '5', '6', '7', '8',
   '9', '10', 'J', 'Q', 'K', 'A', 'NT'
-]
+];
 const RankSelector = (props: IProps): JSX.Element => {
+  const { t } = useTranslation();
   const [showMetaRank, setShowMetaRank] = React.useState<boolean>(false);
   const handleChange = (e: React.ChangeEvent<HTMLSelectElement>): void => {
     if (e.target.value !== "") {
@@ -42,8 +44,8 @@ const RankSelector = (props: IProps): JSX.Element => {
 
   return (
     <SettingRow
-      label="Your rank"
-      hint="Tick the box to also set a meta-rank."
+      label={t("settings.rank")}
+      hint={t("settings.rank.hint")}
       htmlFor="rank-selector"
     >
       <SettingSelect
@@ -60,7 +62,7 @@ const RankSelector = (props: IProps): JSX.Element => {
       </SettingSelect>
       <label
         className="flex cursor-pointer items-center gap-1.5 text-sm text-[var(--text-secondary)]"
-        title="show meta-rank"
+        title={t("settings.rank.showMeta")}
       >
         <input
           type="checkbox"
@@ -68,7 +70,7 @@ const RankSelector = (props: IProps): JSX.Element => {
           checked={showMetaRank}
           onChange={() => setShowMetaRank(!showMetaRank)}
         />
-        meta
+        {t("settings.rank.meta")}
       </label>
       {showMetaRank && (
         <SettingSelect

@@ -3,6 +3,7 @@ import { Deck } from "./gen-types";
 import ArrayUtils from "./util/array";
 import { useEngine } from "./useEngine";
 import { SettingRow, SettingSelect } from "./SettingsWidgets";
+import { useTranslation } from "./i18n";
 
 import type { JSX } from "react";
 
@@ -15,6 +16,7 @@ interface IProps {
 
 const KittySizeSelector = (props: IProps): JSX.Element => {
   const engine = useEngine();
+  const { t } = useTranslation();
   const [deckLen, setDeckLen] = React.useState<number>(0);
   const [isLoading, setIsLoading] = React.useState<boolean>(true);
 
@@ -60,21 +62,26 @@ const KittySizeSelector = (props: IProps): JSX.Element => {
       (deckLen - v) % props.numPlayers <= props.decks.length * 4,
   );
 
+  const cardCount = (v: number): string =>
+    t(
+      v === 1 ? "settings.kittySize.cardsOne" : "settings.kittySize.cardsMany",
+      {
+        n: v,
+      },
+    );
+
   if (isLoading) {
     return (
-      <SettingRow label="Number of cards in the bottom">
+      <SettingRow label={t("settings.kittySize")}>
         <span className="text-sm text-[var(--text-secondary)]">
-          Loading options…
+          {t("settings.kittySize.loading")}
         </span>
       </SettingRow>
     );
   }
 
   return (
-    <SettingRow
-      label="Number of cards in the bottom"
-      htmlFor="kitty-size-selector"
-    >
+    <SettingRow label={t("settings.kittySize")} htmlFor="kitty-size-selector">
       <SettingSelect
         id="kitty-size-selector"
         value={
@@ -84,20 +91,20 @@ const KittySizeSelector = (props: IProps): JSX.Element => {
         }
         onChange={handleChange}
       >
-        <optgroup label="Standard">
-          <option value="">default</option>
+        <optgroup label={t("settings.kittySize.standard")}>
+          <option value="">{t("settings.defaultOption")}</option>
           {defaultOptions
             .filter((v) => v < deckLen - props.numPlayers)
             .map((v) => (
               <option value={v} key={v}>
-                {v} card{v === 1 ? "" : "s"}
+                {cardCount(v)}
               </option>
             ))}
         </optgroup>
-        <optgroup label="Requires removing cards from the deck">
+        <optgroup label={t("settings.kittySize.requiresRemoval")}>
           {options.map((v) => (
             <option value={v} key={v}>
-              {v} card{v === 1 ? "" : "s"}
+              {cardCount(v)}
             </option>
           ))}
         </optgroup>

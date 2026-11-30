@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Player } from "./gen-types";
 import { SettingRow, SettingSelect } from "./SettingsWidgets";
+import { useTranslation } from "./i18n";
 
 import type { JSX } from "react";
 
@@ -10,6 +11,7 @@ interface IProps {
   players: Player[];
 }
 const LandlordSelector = (props: IProps): JSX.Element => {
+  const { t } = useTranslation();
   const handleChange = (e: React.ChangeEvent<HTMLSelectElement>): void => {
     if (e.target.value === "") {
       props.onChange(null);
@@ -19,13 +21,13 @@ const LandlordSelector = (props: IProps): JSX.Element => {
   };
 
   return (
-    <SettingRow label="Current leader" htmlFor="landlord-selector">
+    <SettingRow label={t("settings.landlord")} htmlFor="landlord-selector">
       <SettingSelect
         id="landlord-selector"
         value={props.landlordId === null ? "" : props.landlordId}
         onChange={handleChange}
       >
-        <option value="">determined by the bid</option>
+        <option value="">{t("settings.landlord.byBid")}</option>
         {props.players.map((player: Player) => (
           <option value={player.id} key={player.id}>
             {player.name}
