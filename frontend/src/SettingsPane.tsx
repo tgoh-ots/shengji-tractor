@@ -12,6 +12,7 @@ import {
   SettingButton,
   SettingToggleRow,
 } from "./SettingsWidgets";
+import { useTranslation } from "./i18n";
 
 import type { JSX } from "react";
 
@@ -24,6 +25,7 @@ interface IProps {
 
 const SettingsPane = (props: IProps): JSX.Element => {
   const { settings } = props;
+  const { t } = useTranslation();
   const toggle = (partialSettings: Partial<Settings>) => (): void => {
     props.onChangeSettings({ ...props.settings, ...partialSettings });
   };
@@ -42,34 +44,40 @@ const SettingsPane = (props: IProps): JSX.Element => {
 
   return (
     <div className="settings">
-      <SettingsSection title="Appearance" subtitle="How cards are drawn.">
+      <SettingsSection
+        title={t("prefs.appearance")}
+        subtitle={t("prefs.appearance.subtitle")}
+      >
         <SettingToggleRow
           name="four-color-mode"
-          label="Four-color suits"
-          hint="Distinct colors for ♦ and ♣."
+          label={t("toolbar.fourColor")}
+          hint={t("prefs.fourColor.hint")}
           checked={settings.fourColor}
           onChange={toggle({ fourColor: !settings.fourColor })}
         />
         <SettingToggleRow
           name="svg-cards"
-          label="Use SVG cards"
+          label={t("prefs.svgCards")}
           checked={settings.svgCards}
           onChange={toggle({ svgCards: !settings.svgCards })}
         />
         <SettingToggleRow
           name="show-card-labels"
-          label="Always show card labels"
+          label={t("prefs.showCardLabels")}
           checked={settings.showCardLabels}
           onChange={toggle({ showCardLabels: !settings.showCardLabels })}
         />
-        <SettingRow label="Icon on point cards" hint="Shown on 5 / 10 / K.">
+        <SettingRow
+          label={t("prefs.pointCardIcon")}
+          hint={t("prefs.pointCardIcon.hint")}
+        >
           <EmojiPicker
             value={settings.pointCardIcon}
             setEmoji={(emoji) => toggle({ pointCardIcon: emoji })()}
             setDefault={toggle({ pointCardIcon: DEFAULT_POINT_CARD_ICON })}
           />
         </SettingRow>
-        <SettingRow label="Icon on trump cards">
+        <SettingRow label={t("prefs.trumpCardIcon")}>
           <EmojiPicker
             value={settings.trumpCardIcon}
             setEmoji={(emoji) => toggle({ trumpCardIcon: emoji })()}
@@ -77,12 +85,12 @@ const SettingsPane = (props: IProps): JSX.Element => {
           />
         </SettingRow>
         <SettingRow
-          label="Suit color overrides"
-          hint="Customize individual suit colors (text cards only)."
+          label={t("prefs.suitColors")}
+          hint={t("prefs.suitColors.hint")}
         >
           {settings.svgCards ? (
             <span className="text-sm text-[var(--text-secondary)]">
-              Disabled with SVG cards
+              {t("prefs.suitColors.disabled")}
             </span>
           ) : (
             <SuitOverrides
@@ -98,7 +106,7 @@ const SettingsPane = (props: IProps): JSX.Element => {
         </SettingRow>
         <SettingToggleRow
           name="disable-suit-highlights"
-          label="Disable suit highlights"
+          label={t("prefs.disableSuitHighlights")}
           checked={settings.disableSuitHighlights}
           onChange={toggle({
             disableSuitHighlights: !settings.disableSuitHighlights,
@@ -107,18 +115,18 @@ const SettingsPane = (props: IProps): JSX.Element => {
       </SettingsSection>
 
       <SettingsSection
-        title="Hand & layout"
-        subtitle="How your hand and the game board are arranged."
+        title={t("prefs.layout")}
+        subtitle={t("prefs.layout.subtitle")}
       >
         <SettingToggleRow
           name="reverse-card-order"
-          label="Reverse card order in hand"
+          label={t("prefs.reverseCardOrder")}
           checked={settings.reverseCardOrder}
           onChange={toggle({ reverseCardOrder: !settings.reverseCardOrder })}
         />
         <SettingToggleRow
           name="separate-cards-by-suit"
-          label="Separate cards by effective suit"
+          label={t("prefs.separateBySuit")}
           checked={settings.separateCardsBySuit}
           onChange={toggle({
             separateCardsBySuit: !settings.separateCardsBySuit,
@@ -126,7 +134,7 @@ const SettingsPane = (props: IProps): JSX.Element => {
         />
         <SettingToggleRow
           name="show-trick-in-player-order"
-          label="Show tricks in player order"
+          label={t("prefs.trickInPlayerOrder")}
           checked={settings.showTrickInPlayerOrder}
           onChange={toggle({
             showTrickInPlayerOrder: !settings.showTrickInPlayerOrder,
@@ -134,8 +142,8 @@ const SettingsPane = (props: IProps): JSX.Element => {
         />
         <SettingToggleRow
           name="show-points-above-game"
-          label="Show points bar above the game"
-          hint="Otherwise the points bar appears below."
+          label={t("prefs.pointsAbove")}
+          hint={t("prefs.pointsAbove.hint")}
           checked={settings.showPointsAboveGame}
           onChange={toggle({
             showPointsAboveGame: !settings.showPointsAboveGame,
@@ -143,25 +151,25 @@ const SettingsPane = (props: IProps): JSX.Element => {
         />
         <SettingToggleRow
           name="hide-chat-box"
-          label="Hide chat box"
+          label={t("prefs.hideChat")}
           checked={settings.hideChatBox}
           onChange={toggle({ hideChatBox: !settings.hideChatBox })}
         />
       </SettingsSection>
 
       <SettingsSection
-        title="Gameplay"
-        subtitle="Last trick, autoplay and draw behavior."
+        title={t("prefs.gameplay")}
+        subtitle={t("prefs.gameplay.subtitle")}
       >
         <SettingToggleRow
           name="show-last-trick"
-          label="Show last trick"
+          label={t("prefs.showLastTrick")}
           checked={settings.showLastTrick}
           onChange={toggle({ showLastTrick: !settings.showLastTrick })}
         />
         <SettingToggleRow
           name="unset-auto-play-when-winner-changes"
-          label="Unset auto-play if the winner changes"
+          label={t("prefs.unsetAutoplay")}
           checked={settings.unsetAutoPlayWhenWinnerChanges}
           onChange={toggle({
             unsetAutoPlayWhenWinnerChanges:
@@ -170,19 +178,19 @@ const SettingsPane = (props: IProps): JSX.Element => {
         />
         <SettingToggleRow
           name="beep-on-turn"
-          label="Beep on your turn"
+          label={t("prefs.beepOnTurn")}
           checked={settings.beepOnTurn}
           onChange={toggle({ beepOnTurn: !settings.beepOnTurn })}
         />
         <SettingToggleRow
           name="play-sound-when-drawing-card"
-          label="Play a sound when drawing a card"
+          label={t("prefs.drawSound")}
           checked={settings.playDrawCardSound}
           onChange={toggle({
             playDrawCardSound: !settings.playDrawCardSound,
           })}
         />
-        <SettingRow label="Autodraw speed">
+        <SettingRow label={t("prefs.autodrawSpeed")}>
           <select
             className="sj-input !min-h-[40px] w-full !py-1 sm:w-auto sm:min-w-[10rem]"
             value={
@@ -192,32 +200,32 @@ const SettingsPane = (props: IProps): JSX.Element => {
               toggle({ autodrawSpeedMs: parseInt(e.target.value) })()
             }
           >
-            <option value="250">Default</option>
-            <option value="500">Slow</option>
-            <option value="10">Fast</option>
+            <option value="250">{t("prefs.autodrawSpeed.default")}</option>
+            <option value="500">{t("prefs.autodrawSpeed.slow")}</option>
+            <option value="10">{t("prefs.autodrawSpeed.fast")}</option>
           </select>
         </SettingRow>
       </SettingsSection>
 
       <SettingsSection
-        title="Advanced"
-        subtitle="Voice-chat link, title bar and debugging."
+        title={t("prefs.advanced")}
+        subtitle={t("prefs.advanced.subtitle")}
       >
         <SettingToggleRow
           name="show-player-name"
-          label="Show player name in title bar"
+          label={t("prefs.showPlayerName")}
           checked={settings.showPlayerName}
           onChange={toggle({ showPlayerName: !settings.showPlayerName })}
         />
         <SettingToggleRow
           name="show-debug-info"
-          label="Show debugging information"
+          label={t("prefs.showDebug")}
           checked={settings.showDebugInfo}
           onChange={toggle({ showDebugInfo: !settings.showDebugInfo })}
         />
         <SettingRow
-          label="Voice chat link"
-          hint="Share a link to a voice call with the room."
+          label={t("prefs.voiceLink")}
+          hint={t("prefs.voiceLink.hint")}
         >
           <input
             type="text"
@@ -227,9 +235,11 @@ const SettingsPane = (props: IProps): JSX.Element => {
               evt.preventDefault();
               setLink(evt.target.value);
             }}
-            placeholder="https://… link to voice chat"
+            placeholder={t("prefs.voiceLink.placeholder")}
           />
-          <SettingButton onClick={setChatLink}>Set</SettingButton>
+          <SettingButton onClick={setChatLink}>
+            {t("prefs.voiceLink.set")}
+          </SettingButton>
         </SettingRow>
       </SettingsSection>
     </div>
@@ -240,8 +250,16 @@ const SuitOverrides = (props: {
   suitColors: ISuitOverrides;
   setSuitColors: (overrides: ISuitOverrides) => void;
 }): JSX.Element => {
+  const { t } = useTranslation();
   const suits: Array<keyof ISuitOverrides> = ["♢", "♡", "♤", "♧", "🃟", "🃏"];
-  const labels = ["♦", "♥", "♠", "♣", "LJ", "HJ"];
+  const labels = [
+    "♦",
+    "♥",
+    "♠",
+    "♣",
+    t("prefs.suitColors.littleJoker"),
+    t("prefs.suitColors.bigJoker"),
+  ];
   return (
     <div className="flex flex-wrap items-center gap-2">
       {suits.map((suit, idx) => (
@@ -263,7 +281,7 @@ const SuitOverrides = (props: {
           props.setSuitColors({});
         }}
       >
-        Reset
+        {t("prefs.reset")}
       </SettingButton>
     </div>
   );
@@ -314,18 +332,21 @@ const EmojiPicker = (props: {
   setDefault: () => void;
 }): JSX.Element => {
   const [showPicker, setShowPicker] = React.useState<boolean>(false);
+  const { t } = useTranslation();
   return (
     <div className="flex flex-wrap items-center gap-2">
       {props.value !== "" && (
         <span className="text-lg leading-none">{props.value}</span>
       )}
       <SettingButton onClick={() => setShowPicker(!showPicker)}>
-        {showPicker ? "Hide" : "Pick"}
+        {showPicker ? t("prefs.icon.hide") : t("prefs.icon.pick")}
       </SettingButton>
-      <SettingButton onClick={props.setDefault}>Default</SettingButton>
+      <SettingButton onClick={props.setDefault}>
+        {t("prefs.icon.default")}
+      </SettingButton>
       {props.value !== "" && (
         <SettingButton onClick={() => props.setEmoji("")}>
-          No icon
+          {t("prefs.icon.none")}
         </SettingButton>
       )}
       {showPicker && (

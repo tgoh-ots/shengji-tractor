@@ -190,10 +190,14 @@ const gameFinishedHandler: WebsocketHandler = (
       .filter((r) => r[1].confetti)
       .map((r) => r[0]);
     if (gameWinners.length > 0) {
-      const group = gameWinners
-        .join(", ")
-        .replace(/, ((?:.(?!, ))+)$/, " and $1");
-      updates.confetti = `${group} successfully defended on the final level!`;
+      // "A", "A and B", "A, B and C".
+      const group =
+        gameWinners.length === 1
+          ? gameWinners[0]
+          : gameWinners.slice(0, -1).join(translate("list.separator")) +
+            translate("list.and") +
+            gameWinners[gameWinners.length - 1];
+      updates.confetti = translate("confetti.defended", { names: group });
     }
     if (
       updates.gameStatistics !== undefined ||

@@ -6,7 +6,7 @@ import * as Sentry from "@sentry/react";
 import "./theme.css";
 import "./style.css";
 
-import { I18nProvider } from "./i18n";
+import { I18nProvider, translate } from "./i18n";
 import { ThemeProvider } from "./ThemeProvider";
 import AppStateProvider from "./AppStateProvider";
 import WebsocketProvider from "./WebsocketProvider";
@@ -34,19 +34,19 @@ const bootstrap = (): void => {
   });
 
   const root = document.getElementById("root");
-  const fallback = (
-    <>
-      An error has occured, please try refreshing! If that doesn&apos;t resolve
-      the issue, consider using the latest version of Mozilla Firefox or Google
-      Chrome browsers.
-    </>
+  // These render outside (or after the failure of) the I18nProvider, so they
+  // read the persisted language directly, at the time they are shown.
+  const Fallback = (): React.ReactElement => (
+    <>{translate("app.refreshError")}</>
   );
+  const Loading = (): React.ReactElement => <>{translate("app.loading")}</>;
+  const fallback = <Fallback />;
   ReactModal.setAppElement(root!);
   const root_ = createRoot(root!);
 
   root_.render(
     <Sentry.ErrorBoundary fallback={fallback}>
-      <React.Suspense fallback={"loading..."}>
+      <React.Suspense fallback={<Loading />}>
         <I18nProvider>
           <ThemeProvider>
             <WasmProvider>

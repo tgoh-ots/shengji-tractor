@@ -424,16 +424,325 @@ const en: Dict = {
   "chat.gameSender": "GAME",
   "chat.placeholder": "Type a message…",
   "chat.send": "Send message",
-  "chat.bid": "bid",
-  "chat.played": "played",
-  "chat.inKitty": "in kitty",
-  "chat.scoring.updated": "updated the scoring parameters:",
   "chat.scoring.stepSize": "step size: {n} pts per deck",
   "chat.scoring.deadzone": "non-leveling steps: {n}",
   "chat.scoring.turnover": "steps to turnover: {n}",
   "chat.scoring.adjustmentSet":
     "step size adjustment for {decks} decks set to {value}",
   "chat.scoring.adjustmentRemoved": "adjustment for {decks} decks removed",
+
+  // App shell
+  "app.loading": "loading...",
+  "errors.dismiss": "Dismiss",
+  "beep.unsupported": "Your browser doesn't support the beep feature! Beep!",
+  "list.separator": ", ",
+  "list.and": " and ",
+  "confetti.defended": "{names} successfully defended on the final level!",
+
+  // Join screen
+  "join.setRoomName": "Set the room name",
+  "rooms.title": "Public rooms",
+  "rooms.subtitle":
+    "Open games anyone can join — find new friends to play with.",
+  "rooms.refresh": "Refresh",
+  "rooms.none": "No public rooms available right now.",
+  "rooms.players": "{n} players",
+
+  // Reset game
+  "reset.request": "Reset game",
+  "reset.requestTitle":
+    "Request to return to the game settings screen and re-deal all cards",
+  "reset.waiting": "Waiting for confirmation...",
+  "reset.wants": "{name} wants to reset the game",
+  "reset.accept": "Accept",
+  "reset.acceptTitle":
+    "Return to the game settings screen and re-deal all cards",
+  "reset.cancel": "Cancel",
+  "reset.continueTitle": "Continue playing the game",
+
+  // Interface settings (personal preferences)
+  "prefs.title": "Interface settings",
+  "prefs.subtitle": "Personal display, gameplay and accessibility preferences.",
+  "prefs.appearance": "Appearance",
+  "prefs.appearance.subtitle": "How cards are drawn.",
+  "prefs.fourColor.hint": "Distinct colors for ♦ and ♣.",
+  "prefs.svgCards": "Use SVG cards",
+  "prefs.showCardLabels": "Always show card labels",
+  "prefs.pointCardIcon": "Icon on point cards",
+  "prefs.pointCardIcon.hint": "Shown on 5 / 10 / K.",
+  "prefs.trumpCardIcon": "Icon on trump cards",
+  "prefs.suitColors": "Suit color overrides",
+  "prefs.suitColors.hint":
+    "Customize individual suit colors (text cards only).",
+  "prefs.suitColors.disabled": "Disabled with SVG cards",
+  "prefs.suitColors.littleJoker": "LJ",
+  "prefs.suitColors.bigJoker": "HJ",
+  "prefs.reset": "Reset",
+  "prefs.disableSuitHighlights": "Disable suit highlights",
+  "prefs.layout": "Hand & layout",
+  "prefs.layout.subtitle": "How your hand and the game board are arranged.",
+  "prefs.reverseCardOrder": "Reverse card order in hand",
+  "prefs.separateBySuit": "Separate cards by effective suit",
+  "prefs.trickInPlayerOrder": "Show tricks in player order",
+  "prefs.pointsAbove": "Show points bar above the game",
+  "prefs.pointsAbove.hint": "Otherwise the points bar appears below.",
+  "prefs.hideChat": "Hide chat box",
+  "prefs.gameplay": "Gameplay",
+  "prefs.gameplay.subtitle": "Last trick, autoplay and draw behavior.",
+  "prefs.showLastTrick": "Show last trick",
+  "prefs.unsetAutoplay": "Unset auto-play if the winner changes",
+  "prefs.beepOnTurn": "Beep on your turn",
+  "prefs.drawSound": "Play a sound when drawing a card",
+  "prefs.autodrawSpeed": "Autodraw speed",
+  "prefs.autodrawSpeed.default": "Default",
+  "prefs.autodrawSpeed.slow": "Slow",
+  "prefs.autodrawSpeed.fast": "Fast",
+  "prefs.advanced": "Advanced",
+  "prefs.advanced.subtitle": "Voice-chat link, title bar and debugging.",
+  "prefs.showPlayerName": "Show player name in title bar",
+  "prefs.showDebug": "Show debugging information",
+  "prefs.voiceLink": "Voice chat link",
+  "prefs.voiceLink.hint": "Share a link to a voice call with the room.",
+  "prefs.voiceLink.placeholder": "https://… link to voice chat",
+  "prefs.voiceLink.set": "Set",
+  "prefs.icon.hide": "Hide",
+  "prefs.icon.pick": "Pick",
+  "prefs.icon.default": "Default",
+  "prefs.icon.none": "No icon",
+
+  // Game statistics
+  "stats.wins": "win statistics",
+  "stats.played": "played",
+  "stats.won": "won",
+  "stats.percentage": "percentage",
+  "stats.attacking": "attacking",
+  "stats.defending": "defending",
+  "stats.asLandlord": "as landlord",
+  "stats.total": "total",
+  "stats.rankUp": "rank up statistics",
+  "stats.ranksPerGame": "ranks/game",
+  "stats.ranksPerWin": "ranks/win",
+  "stats.na": "n/a",
+
+  // Lobby settings that concern Finding Friends but show in every lobby
+  "settings.friendSelection": "Friend selection restriction",
+  "settings.friendSelection.Unrestricted": "Non-trump cards",
+  "settings.friendSelection.TrumpsIncluded": "All cards, including trumps",
+  "settings.friendSelection.HighestCardNotAllowed":
+    "Non-trump cards, except the highest",
+  "settings.friendSelection.PointCardNotAllowed":
+    "Non-trump, non-point cards (except K when playing A)",
+  "settings.multipleJoin": "Multiple joining policy",
+  "settings.multipleJoin.Unrestricted":
+    "Players can join the defending team multiple times.",
+  "settings.multipleJoin.NoDoubleJoin":
+    "Each player can only join the defending team once.",
+  "scoring.smallTeamBonus": "Grant a bonus level for unexpectedly small team",
+  "scoring.smallTeamOne":
+    " If the team is unexpectedly small, they go up {n} level.",
+  "scoring.smallTeamMany":
+    " If the team is unexpectedly small, they go up {n} levels.",
+  "chat.scoring.bonusEnabled": "small-team bonus enabled",
+  "chat.scoring.bonusDisabled": "small-team bonus disabled",
+
+  // Chat lines the server emits as fixed text
+  "chat.fixed.beep": "BEEP",
+  "chat.fixed.readyCheck": "Is everyone ready?",
+  "chat.fixed.ready": "I'm ready!",
+
+  // Game log: one entry (or one per case) for every broadcast variant.
+  // English mirrors MessageVariant::to_string in core/src/message.rs; only
+  // the first five are displayed in English mode (they carry inline cards).
+  "log.MadeBid": "{actor} bid {cards}",
+  "log.PlayedCards": "{actor} played {cards}",
+  "log.EndOfGameKittyReveal": "{cards} in kitty",
+  "log.GameScoringParametersChanged":
+    "{actor} updated the scoring parameters: {changes}",
+  "log.BotChat": "{from}: {text}",
+  "log.ResetRequested": "{actor} requested game reset",
+  "log.ResetCanceled": "{actor} canceled game reset",
+  "log.ResettingGame": "{actor} reset the game",
+  "log.StartingGame": "{actor} started the game",
+  "log.TrickWon.noPoints": "{winner} wins the trick, but gets no points :(",
+  "log.TrickWon.points": "{winner} wins the trick and gets {points} points",
+  "log.RankAdvanced": "{player} has advanced to rank {rank}",
+  "log.AdvancementBlocked": "{player} must defend on rank {rank}",
+  "log.NewLandlordForNextGame": "{landlord} will start the next game",
+  "log.PointsInKitty":
+    "{points} points were buried and are attached to the last trick, with a multiplier of {multiplier}",
+  "log.KittyScored.attacking":
+    "The kitty was worth {total} points ({points} × {multiplier}), awarded to the attacking team ({winner} won the last trick)",
+  "log.KittyScored.defending":
+    "The defending team kept the kitty ({winner} won the last trick); no {points}-point bonus awarded to the attacking team",
+  "log.JoinedGame": "{player} has joined the game",
+  "log.JoinedGameAgain.SingleSessionOnly":
+    "{player} has joined the game again, prior connection removed",
+  "log.JoinedGameAgain.AllowMultipleSessions": "{player} is being shadowed",
+  "log.JoinedTeam.joined": "{player} has joined the team",
+  "log.JoinedTeam.alreadyJoined":
+    "{player} tried to join the team, but was already a member",
+  "log.LeftGame": "{name} has left the game",
+  "log.AddedBot": "{actor} added a {difficulty} bot ({player})",
+  "log.RemovedBot": "{name} (bot) has left the game",
+  "log.RenamedBot": "{actor} renamed bot {from} to {to}",
+  "log.AdvancementPolicySet.FullyUnrestricted":
+    "{actor} removed all advancement restrictions",
+  "log.AdvancementPolicySet.Unrestricted":
+    "{actor} required players to defend on A",
+  "log.AdvancementPolicySet.DefendPoints":
+    "{actor} required players to defend on points and A",
+  "log.KittySizeSet.size":
+    "{actor} set the number of cards in the bottom to {size}",
+  "log.KittySizeSet.default":
+    "{actor} set the number of cards in the bottom to default",
+  "log.FriendSelectionPolicySet.Unrestricted":
+    "{actor} allowed any non-trump card to be selected as a friend",
+  "log.FriendSelectionPolicySet.TrumpsIncluded":
+    "{actor} allowed any card to be selected as a friend",
+  "log.FriendSelectionPolicySet.HighestCardNotAllowed":
+    "{actor} disallowed the highest non-trump card, as well as trump cards, from being selected as a friend",
+  "log.FriendSelectionPolicySet.PointCardNotAllowed":
+    "{actor} disallowed point cards, as well as trump cards, from being selected as a friend",
+  "log.MultipleJoinPolicySet.Unrestricted":
+    "{actor} allowed players to join the team multiple times",
+  "log.MultipleJoinPolicySet.NoDoubleJoin":
+    "{actor} prevented players from joining the team multiple times",
+  "log.FirstLandlordSelectionPolicySet.ByWinningBid":
+    "{actor} set winning bid to decide both landlord and trump",
+  "log.FirstLandlordSelectionPolicySet.ByFirstBid":
+    "{actor} set first bid to decide landlord, winning bid to decide trump",
+  "log.BidPolicySet.JokerOrHigherSuit":
+    "{actor} allowed joker or higher suit bids to outbid non-joker bids with the same number of cards",
+  "log.BidPolicySet.JokerOrGreaterLength":
+    "{actor} allowed joker bids to outbid non-joker bids with the same number of cards",
+  "log.BidPolicySet.GreaterLength":
+    "{actor} required all bids to have more cards than the previous bids",
+  "log.BidReinforcementPolicySet.ReinforceWhileWinning":
+    "{actor} allowed reinforcing the winning bid",
+  "log.BidReinforcementPolicySet.ReinforceWhileEquivalent":
+    "{actor} allowed reinforcing bids after they have been overturned",
+  "log.BidReinforcementPolicySet.OverturnOrReinforceWhileWinning":
+    "{actor} allowed overturning your own bids",
+  "log.JokerBidPolicySet.BothNumDecks":
+    "{actor} required no-trump bids to have every low or high joker",
+  "log.JokerBidPolicySet.LJNumDecksHJNumDecksLessOne":
+    "{actor} required low no-trump bids to have every low joker (one less required for high joker)",
+  "log.JokerBidPolicySet.BothTwoOrMore":
+    "{actor} required no-trump bids to have at least two low or high jokers",
+  "log.JokerBidPolicySet.Disabled": "{actor} disabled no-trump bids",
+  "log.ShouldRevealKittyAtEndOfGameSet.enabled":
+    "{actor} enabled the kitty to be revealed at the end of each game",
+  "log.ShouldRevealKittyAtEndOfGameSet.disabled":
+    "{actor} disabled the kitty from being revealed at the end of each game",
+  "log.SpecialDecksSet.standard":
+    "{actor} set the decks to standard 54-card decks",
+  "log.SpecialDecksSet.changed": "{actor} changed the special deck settings",
+  "log.NumDecksSet.count": "{actor} set the number of decks to {n}",
+  "log.NumDecksSet.default": "{actor} set the number of decks to default",
+  "log.NumFriendsSet.count": "{actor} set the number of friends to {n}",
+  "log.NumFriendsSet.default": "{actor} set the number of friends to default",
+  "log.GameModeSet.Tractor": "{actor} set the game mode to Tractor",
+  "log.GameModeSet.FindingFriends":
+    "{actor} set the game mode to Finding Friends",
+  "log.GameModeSet.FindingFriendsOne":
+    "{actor} set the game mode to Finding Friends with 1 friend",
+  "log.GameModeSet.FindingFriendsMany":
+    "{actor} set the game mode to Finding Friends with {n} friends",
+  "log.KittyTheftPolicySet.AllowKittyTheft":
+    "{actor} allowed stealing the bottom cards after the leader",
+  "log.KittyTheftPolicySet.NoKittyTheft":
+    "{actor} disabled stealing the bottom cards after the leader",
+  "log.GameVisibilitySet.Public": "{actor} listed the game publicly",
+  "log.GameVisibilitySet.Unlisted": "{actor} unlisted the game",
+  "log.TookBackPlay": "{actor} took back their last play",
+  "log.TookBackBid": "{actor} took back their last bid",
+  "log.ThrowFailed.named":
+    "{actor} tried to throw {cards}, but {player} can beat it",
+  "log.ThrowFailed.anonymous":
+    "{actor} tried to throw {cards}, but someone can beat it",
+  "log.SetDefendingPointVisibility.visible":
+    "{actor} made the defending team's points visible",
+  "log.SetDefendingPointVisibility.hidden":
+    "{actor} hid the defending team's points",
+  "log.SetCardVisibility.visible":
+    "{actor} made the played cards visible in the chat",
+  "log.SetCardVisibility.hidden": "{actor} hid the played cards from the chat",
+  "log.SetLandlord.byBid": "{actor} set the leader to the winner of the bid",
+  "log.SetLandlord.player": "{actor} set the leader to {landlord}",
+  "log.SetLandlordEmoji": "{actor} set landlord emoji to {emoji}",
+  "log.SetRank": "{actor} set their rank to {rank}",
+  "log.SetMetaRank": "{actor} set their meta-rank to {metarank}",
+  "log.SetMaxRank": "{actor} set the max rank to {rank}",
+  "log.KittyPenaltySet.Times":
+    "{actor} set the penalty for points in the bottom to twice the size of the last trick",
+  "log.KittyPenaltySet.Power":
+    "{actor} set the penalty for points in the bottom to two to the power of the size of the last trick",
+  "log.ThrowPenaltySet.None": "{actor} removed the throw penalty",
+  "log.ThrowPenaltySet.TenPointsPerAttempt":
+    "{actor} set the throw penalty to 10 points per throw",
+  "log.KittyBidPolicySet.FirstCard":
+    "{actor} set the bid-from-bottom policy to be the first card revealed",
+  "log.KittyBidPolicySet.FirstCardOfLevelOrHighest":
+    "{actor} set the bid-from-bottom policy to be the first card of the appropriate level, or the highest if none are found",
+  "log.TrickDrawPolicySet.NoProtections":
+    "{actor} removed all protections (pair can draw triple)",
+  "log.TrickDrawPolicySet.NoFormatBasedDraw":
+    "{actor} removed format-based forced-plays (pairs do not draw pairs)",
+  "log.TrickDrawPolicySet.LongerTuplesProtected":
+    "{actor} protected longer tuples from being drawn out by shorter ones (pair does not draw triple)",
+  "log.TrickDrawPolicySet.OnlyDrawTractorOnTractor":
+    "{actor} protected tractors from being drawn out by non-tractors",
+  "log.TrickDrawPolicySet.LongerTuplesProtectedAndOnlyDrawTractorOnTractor":
+    "{actor} protected longer tuples from being drawn out by shorter ones, and tractors from being drawn out by non-tractors",
+  "log.ThrowEvaluationPolicySet.All":
+    "{actor} set throws to be evaluated based on all of the cards",
+  "log.ThrowEvaluationPolicySet.Highest":
+    "{actor} set throws to be evaluated based on the highest card",
+  "log.ThrowEvaluationPolicySet.TrickUnitLength":
+    "{actor} set throws to be evaluated based on the longest component",
+  "log.PlayTakebackPolicySet.AllowPlayTakeback":
+    "{actor} allowed taking back plays",
+  "log.PlayTakebackPolicySet.NoPlayTakeback":
+    "{actor} disallowed taking back plays",
+  "log.BidTakebackPolicySet.AllowBidTakeback":
+    "{actor} allowed taking back bids",
+  "log.BidTakebackPolicySet.NoBidTakeback":
+    "{actor} disallowed taking back bids",
+  "log.GameShadowingPolicySet.AllowMultipleSessions":
+    "{actor} allowed players to be shadowed by joining with the same name",
+  "log.GameShadowingPolicySet.SingleSessionOnly":
+    "{actor} prohibited players from being shadowed",
+  "log.GameStartPolicySet.AllowAnyPlayer":
+    "{actor} allowed any player to start a game",
+  "log.GameStartPolicySet.AllowLandlordOnly":
+    "{actor} allowed only landlord to start a game",
+  "log.PickedUpCards": "{actor} picked up the bottom cards",
+  "log.PutDownCards": "{actor} put down the bottom cards",
+  "log.RevealedCardFromKitty":
+    "{actor} revealed a card from the bottom of the deck",
+  "log.GameEndedEarly": "{actor} ended the game early",
+  "log.GameFinished": "The game has finished",
+  "log.BonusLevelEarned":
+    "Landlord team earned a bonus level for defending with a smaller team",
+  "log.EndOfGameSummary.landlordWon":
+    "Landlord team won, opposing team only collected {points} points",
+  "log.EndOfGameSummary.landlordLost":
+    "Landlord team lost, opposing team collected {points} points",
+  "log.HideThrowHaltingPlayer.hidden":
+    "{actor} hid the player who prevents throws",
+  "log.HideThrowHaltingPlayer.shown":
+    "{actor} un-hid the player who prevents throws",
+  "log.JackVariation.SingleJack": "{actor} enabled the single jack variation",
+  "log.JackVariation.Disabled": "{actor} disabled the jack variation",
+  "log.TractorRequirementsChanged":
+    "{actor} required tractors to be at least {count} cards wide by {length} tuples long",
+  "log.BombPolicySet.AllowBombs": "{actor} enabled bomb cards (any suit)",
+  "log.BombPolicySet.AllowBombsSuitFollowing":
+    "{actor} enabled bomb cards (must follow suit)",
+  "log.BombPolicySet.NoBombs": "{actor} disabled bomb cards",
+  "log.CompoundFormatsSet.enabled":
+    "{actor} enabled rainbow tricks (minimum {n} cards)",
+  "log.CompoundFormatsSet.disabled": "{actor} disabled rainbow tricks",
 };
 
 const zh: Dict = {
@@ -802,15 +1111,285 @@ const zh: Dict = {
   "chat.gameSender": "系统",
   "chat.placeholder": "输入消息…",
   "chat.send": "发送消息",
-  "chat.bid": "叫牌",
-  "chat.played": "出牌",
-  "chat.inKitty": "在底牌中",
-  "chat.scoring.updated": "更新了计分参数：",
   "chat.scoring.stepSize": "每档分数：每副牌 {n} 分",
   "chat.scoring.deadzone": "不升级的档数：{n}",
   "chat.scoring.turnover": "进攻方获胜所需的档数：{n}",
   "chat.scoring.adjustmentSet": "{decks} 副牌时每档分数的调整设为 {value}",
   "chat.scoring.adjustmentRemoved": "已移除 {decks} 副牌时的调整",
+
+  // App shell
+  "app.loading": "加载中…",
+  "errors.dismiss": "关闭",
+  "beep.unsupported": "你的浏览器不支持提示音功能！嘀！",
+  "list.separator": "、",
+  "list.and": " 和 ",
+  "confetti.defended": "{names} 成功守住了最后一级！",
+
+  // Join screen
+  "join.setRoomName": "设置房间名",
+  "rooms.title": "公开房间",
+  "rooms.subtitle": "任何人都可以加入的公开游戏——找新朋友一起玩。",
+  "rooms.refresh": "刷新",
+  "rooms.none": "目前没有公开房间。",
+  "rooms.players": "{n} 位玩家",
+
+  // Reset game
+  "reset.request": "重置游戏",
+  "reset.requestTitle": "请求返回游戏设置界面并重新发牌",
+  "reset.waiting": "等待确认…",
+  "reset.wants": "{name} 想要重置游戏",
+  "reset.accept": "同意",
+  "reset.acceptTitle": "返回游戏设置界面并重新发牌",
+  "reset.cancel": "取消",
+  "reset.continueTitle": "继续游戏",
+
+  // Interface settings (personal preferences)
+  "prefs.title": "界面设置",
+  "prefs.subtitle": "个人的显示、游戏和无障碍偏好设置。",
+  "prefs.appearance": "外观",
+  "prefs.appearance.subtitle": "牌面的显示方式。",
+  "prefs.fourColor.hint": "♦ 和 ♣ 使用不同的颜色。",
+  "prefs.svgCards": "使用 SVG 牌面",
+  "prefs.showCardLabels": "始终显示牌的标签",
+  "prefs.pointCardIcon": "分牌上的图标",
+  "prefs.pointCardIcon.hint": "显示在 5 / 10 / K 上。",
+  "prefs.trumpCardIcon": "主牌上的图标",
+  "prefs.suitColors": "自定义花色颜色",
+  "prefs.suitColors.hint": "分别设置各花色的颜色（仅文字牌面）。",
+  "prefs.suitColors.disabled": "使用 SVG 牌面时不可用",
+  "prefs.suitColors.littleJoker": "小王",
+  "prefs.suitColors.bigJoker": "大王",
+  "prefs.reset": "重置",
+  "prefs.disableSuitHighlights": "关闭花色高亮",
+  "prefs.layout": "手牌与布局",
+  "prefs.layout.subtitle": "手牌和牌桌的排列方式。",
+  "prefs.reverseCardOrder": "手牌倒序排列",
+  "prefs.separateBySuit": "按实际花色把手牌分开",
+  "prefs.trickInPlayerOrder": "按玩家座次显示出牌",
+  "prefs.pointsAbove": "在牌桌上方显示分数条",
+  "prefs.pointsAbove.hint": "否则分数条显示在下方。",
+  "prefs.hideChat": "隐藏聊天框",
+  "prefs.gameplay": "游戏",
+  "prefs.gameplay.subtitle": "上一轮、自动出牌和摸牌的行为。",
+  "prefs.showLastTrick": "显示上一轮",
+  "prefs.unsetAutoplay": "赢家变化时取消自动出牌",
+  "prefs.beepOnTurn": "轮到你时发出提示音",
+  "prefs.drawSound": "摸牌时播放声音",
+  "prefs.autodrawSpeed": "自动摸牌速度",
+  "prefs.autodrawSpeed.default": "默认",
+  "prefs.autodrawSpeed.slow": "慢",
+  "prefs.autodrawSpeed.fast": "快",
+  "prefs.advanced": "高级",
+  "prefs.advanced.subtitle": "语音聊天链接、标题栏和调试。",
+  "prefs.showPlayerName": "在标题栏显示玩家名",
+  "prefs.showDebug": "显示调试信息",
+  "prefs.voiceLink": "语音聊天链接",
+  "prefs.voiceLink.hint": "把语音通话的链接分享给房间里的人。",
+  "prefs.voiceLink.placeholder": "https://… 语音聊天链接",
+  "prefs.voiceLink.set": "设置",
+  "prefs.icon.hide": "收起",
+  "prefs.icon.pick": "选择",
+  "prefs.icon.default": "默认",
+  "prefs.icon.none": "不显示图标",
+
+  // Game statistics
+  "stats.wins": "胜负统计",
+  "stats.played": "局数",
+  "stats.won": "胜局",
+  "stats.percentage": "胜率",
+  "stats.attacking": "进攻方",
+  "stats.defending": "庄家方",
+  "stats.asLandlord": "当庄",
+  "stats.total": "合计",
+  "stats.rankUp": "升级统计",
+  "stats.ranksPerGame": "每局升级数",
+  "stats.ranksPerWin": "每胜升级数",
+  "stats.na": "暂无",
+
+  // Lobby settings that concern Finding Friends but show in every lobby
+  "settings.friendSelection": "选朋友牌的限制",
+  "settings.friendSelection.Unrestricted": "只能选副牌",
+  "settings.friendSelection.TrumpsIncluded": "任意牌，包括主牌",
+  "settings.friendSelection.HighestCardNotAllowed": "副牌，但最大的除外",
+  "settings.friendSelection.PointCardNotAllowed":
+    "副牌且不是分牌（打 A 时可以选 K）",
+  "settings.multipleJoin": "重复加入庄家方的规则",
+  "settings.multipleJoin.Unrestricted": "玩家可以多次加入庄家方。",
+  "settings.multipleJoin.NoDoubleJoin": "每位玩家只能加入庄家方一次。",
+  "scoring.smallTeamBonus": "庄家方人数比预期少时多升一级（小队加成）",
+  "scoring.smallTeamOne": "如果庄家方人数比预期少，则升 {n} 级。",
+  "scoring.smallTeamMany": "如果庄家方人数比预期少，则升 {n} 级。",
+  "chat.scoring.bonusEnabled": "已开启小队加成",
+  "chat.scoring.bonusDisabled": "已关闭小队加成",
+
+  // Chat lines the server emits as fixed text
+  "chat.fixed.beep": "嘀嘀！该你了",
+  "chat.fixed.readyCheck": "大家准备好了吗？",
+  "chat.fixed.ready": "我准备好了！",
+
+  // Game log: one entry (or one per case) for every broadcast variant.
+  // English mirrors MessageVariant::to_string in core/src/message.rs; only
+  // the first five are displayed in English mode (they carry inline cards).
+  "log.MadeBid": "{actor} 叫牌 {cards}",
+  "log.PlayedCards": "{actor} 出牌 {cards}",
+  "log.EndOfGameKittyReveal": "底牌是 {cards}",
+  "log.GameScoringParametersChanged": "{actor} 更新了计分参数：{changes}",
+  "log.BotChat": "{from}: {text}",
+  "log.ResetRequested": "{actor} 请求重置游戏",
+  "log.ResetCanceled": "{actor} 取消了重置游戏的请求",
+  "log.ResettingGame": "{actor} 重置了游戏",
+  "log.StartingGame": "{actor} 开始了游戏",
+  "log.TrickWon.noPoints": "{winner} 赢得本轮，但没有得分 :(",
+  "log.TrickWon.points": "{winner} 赢得本轮，得 {points} 分",
+  "log.RankAdvanced": "{player} 升级到 {rank}",
+  "log.AdvancementBlocked": "{player} 必须打 {rank}，不能跳级",
+  "log.NewLandlordForNextGame": "下一局由 {landlord} 坐庄",
+  "log.PointsInKitty":
+    "底牌里埋了 {points} 分，计入最后一轮，倍数为 {multiplier}",
+  "log.KittyScored.attacking":
+    "抠底成功：底牌计 {total} 分（{points} × {multiplier}），归进攻方（{winner} 赢得最后一轮）",
+  "log.KittyScored.defending":
+    "庄家方保住了底牌（{winner} 赢得最后一轮），进攻方没有拿到底牌的 {points} 分",
+  "log.JoinedGame": "{player} 加入了游戏",
+  "log.JoinedGameAgain.SingleSessionOnly":
+    "{player} 重新加入了游戏，之前的连接已断开",
+  "log.JoinedGameAgain.AllowMultipleSessions": "有人用 {player} 的名字加入旁观",
+  "log.JoinedTeam.joined": "{player} 加入了庄家方",
+  "log.JoinedTeam.alreadyJoined": "{player} 想加入庄家方，但已经是其中一员",
+  "log.LeftGame": "{name} 离开了游戏",
+  "log.AddedBot": "{actor} 添加了一个机器人（{player}，难度：{difficulty}）",
+  "log.RemovedBot": "机器人 {name} 离开了游戏",
+  "log.RenamedBot": "{actor} 把机器人 {from} 改名为 {to}",
+  "log.AdvancementPolicySet.FullyUnrestricted": "{actor} 取消了所有升级限制",
+  "log.AdvancementPolicySet.Unrestricted": "{actor} 设置为 A 必打",
+  "log.AdvancementPolicySet.DefendPoints":
+    "{actor} 设置为分牌（5、10、K）和 A 必打",
+  "log.KittySizeSet.size": "{actor} 把底牌张数设为 {size}",
+  "log.KittySizeSet.default": "{actor} 把底牌张数设为默认",
+  "log.FriendSelectionPolicySet.Unrestricted":
+    "{actor} 允许选任意副牌作为朋友牌",
+  "log.FriendSelectionPolicySet.TrumpsIncluded":
+    "{actor} 允许选任意牌作为朋友牌",
+  "log.FriendSelectionPolicySet.HighestCardNotAllowed":
+    "{actor} 禁止选主牌和最大的副牌作为朋友牌",
+  "log.FriendSelectionPolicySet.PointCardNotAllowed":
+    "{actor} 禁止选主牌和分牌作为朋友牌",
+  "log.MultipleJoinPolicySet.Unrestricted": "{actor} 允许玩家多次加入庄家方",
+  "log.MultipleJoinPolicySet.NoDoubleJoin": "{actor} 禁止玩家多次加入庄家方",
+  "log.FirstLandlordSelectionPolicySet.ByWinningBid":
+    "{actor} 设置为最终叫牌成功者当庄并定主",
+  "log.FirstLandlordSelectionPolicySet.ByFirstBid":
+    "{actor} 设置为最先叫牌者当庄，最终的叫牌定主",
+  "log.BidPolicySet.JokerOrHigherSuit":
+    "{actor} 设置为张数相同时，王或更大的花色可以压过非王的叫牌",
+  "log.BidPolicySet.JokerOrGreaterLength":
+    "{actor} 设置为张数相同时，只有王可以压过非王的叫牌",
+  "log.BidPolicySet.GreaterLength":
+    "{actor} 设置为每次叫牌的张数都必须多于之前的叫牌",
+  "log.BidReinforcementPolicySet.ReinforceWhileWinning":
+    "{actor} 允许加固当前领先的叫牌",
+  "log.BidReinforcementPolicySet.ReinforceWhileEquivalent":
+    "{actor} 允许在叫牌被反主后加固",
+  "log.BidReinforcementPolicySet.OverturnOrReinforceWhileWinning":
+    "{actor} 允许反自己的主",
+  "log.JokerBidPolicySet.BothNumDecks":
+    "{actor} 设置为需要全部小王或全部大王才能叫无主",
+  "log.JokerBidPolicySet.LJNumDecksHJNumDecksLessOne":
+    "{actor} 设置为需要全部小王才能叫无主（大王可以少一张）",
+  "log.JokerBidPolicySet.BothTwoOrMore":
+    "{actor} 设置为至少两张小王或两张大王才能叫无主",
+  "log.JokerBidPolicySet.Disabled": "{actor} 禁止叫无主",
+  "log.ShouldRevealKittyAtEndOfGameSet.enabled":
+    "{actor} 设置为每局结束时公开底牌",
+  "log.ShouldRevealKittyAtEndOfGameSet.disabled":
+    "{actor} 设置为每局结束时不公开底牌",
+  "log.SpecialDecksSet.standard": "{actor} 把每副牌设为标准的 54 张",
+  "log.SpecialDecksSet.changed": "{actor} 修改了牌组设置",
+  "log.NumDecksSet.count": "{actor} 把牌的副数设为 {n}",
+  "log.NumDecksSet.default": "{actor} 把牌的副数设为默认",
+  "log.NumFriendsSet.count": "{actor} 把朋友人数设为 {n}",
+  "log.NumFriendsSet.default": "{actor} 把朋友人数设为默认",
+  "log.GameModeSet.Tractor": "{actor} 把游戏模式设为升级",
+  "log.GameModeSet.FindingFriends": "{actor} 把游戏模式设为找朋友",
+  "log.GameModeSet.FindingFriendsOne":
+    "{actor} 把游戏模式设为找朋友（1 位朋友）",
+  "log.GameModeSet.FindingFriendsMany":
+    "{actor} 把游戏模式设为找朋友（{n} 位朋友）",
+  "log.KittyTheftPolicySet.AllowKittyTheft":
+    "{actor} 允许炒地皮（庄家埋底后仍可叫牌）",
+  "log.KittyTheftPolicySet.NoKittyTheft": "{actor} 禁止炒地皮",
+  "log.GameVisibilitySet.Public": "{actor} 公开了这个房间",
+  "log.GameVisibilitySet.Unlisted": "{actor} 把房间设为不公开",
+  "log.TookBackPlay": "{actor} 收回了上次的出牌",
+  "log.TookBackBid": "{actor} 收回了上次的叫牌",
+  "log.ThrowFailed.named": "{actor} 想甩 {cards}，但 {player} 能压住，甩牌失败",
+  "log.ThrowFailed.anonymous": "{actor} 想甩 {cards}，但有人能压住，甩牌失败",
+  "log.SetDefendingPointVisibility.visible": "{actor} 设置为显示庄家方的分数",
+  "log.SetDefendingPointVisibility.hidden": "{actor} 设置为隐藏庄家方的分数",
+  "log.SetCardVisibility.visible": "{actor} 设置为在聊天中显示出过的牌",
+  "log.SetCardVisibility.hidden": "{actor} 设置为在聊天中隐藏出过的牌",
+  "log.SetLandlord.byBid": "{actor} 设置为由叫牌决定庄家",
+  "log.SetLandlord.player": "{actor} 把庄家设为 {landlord}",
+  "log.SetLandlordEmoji": "{actor} 把庄家标记设为 {emoji}",
+  "log.SetRank": "{actor} 把自己的级数设为 {rank}",
+  "log.SetMetaRank": "{actor} 把自己的轮次设为 {metarank}",
+  "log.SetMaxRank": "{actor} 把最高级数设为 {rank}",
+  "log.KittyPenaltySet.Times": "{actor} 把抠底的倍数设为最后一轮出牌张数的两倍",
+  "log.KittyPenaltySet.Power":
+    "{actor} 把抠底的倍数设为 2 的（最后一轮出牌张数）次方",
+  "log.ThrowPenaltySet.None": "{actor} 取消了甩牌失败的罚分",
+  "log.ThrowPenaltySet.TenPointsPerAttempt":
+    "{actor} 把甩牌失败的罚分设为每次 10 分",
+  "log.KittyBidPolicySet.FirstCard":
+    "{actor} 设置为翻底牌定主时以翻出的第一张牌为准",
+  "log.KittyBidPolicySet.FirstCardOfLevelOrHighest":
+    "{actor} 设置为翻底牌定主时以第一张级牌为准，没有级牌则以最大的牌为准",
+  "log.TrickDrawPolicySet.NoProtections":
+    "{actor} 取消了所有牌型保护（对子可以逼出三张）",
+  "log.TrickDrawPolicySet.NoFormatBasedDraw":
+    "{actor} 取消了按牌型跟牌的要求（对子不逼对子）",
+  "log.TrickDrawPolicySet.LongerTuplesProtected":
+    "{actor} 设置为较长的同张受保护（对子不逼三张）",
+  "log.TrickDrawPolicySet.OnlyDrawTractorOnTractor":
+    "{actor} 设置为只有拖拉机才能逼出拖拉机",
+  "log.TrickDrawPolicySet.LongerTuplesProtectedAndOnlyDrawTractorOnTractor":
+    "{actor} 设置为较长的同张受保护，且只有拖拉机才能逼出拖拉机",
+  "log.ThrowEvaluationPolicySet.All": "{actor} 设置为甩牌按所有的牌比大小",
+  "log.ThrowEvaluationPolicySet.Highest":
+    "{actor} 设置为甩牌按最大的一张牌比大小",
+  "log.ThrowEvaluationPolicySet.TrickUnitLength":
+    "{actor} 设置为甩牌按最长的牌型比大小",
+  "log.PlayTakebackPolicySet.AllowPlayTakeback": "{actor} 允许收回出牌",
+  "log.PlayTakebackPolicySet.NoPlayTakeback": "{actor} 禁止收回出牌",
+  "log.BidTakebackPolicySet.AllowBidTakeback": "{actor} 允许收回叫牌",
+  "log.BidTakebackPolicySet.NoBidTakeback": "{actor} 禁止收回叫牌",
+  "log.GameShadowingPolicySet.AllowMultipleSessions":
+    "{actor} 允许用相同的名字加入旁观",
+  "log.GameShadowingPolicySet.SingleSessionOnly":
+    "{actor} 禁止用相同的名字同时加入",
+  "log.GameStartPolicySet.AllowAnyPlayer": "{actor} 允许任何玩家开始游戏",
+  "log.GameStartPolicySet.AllowLandlordOnly":
+    "{actor} 设置为只有庄家可以开始游戏",
+  "log.PickedUpCards": "{actor} 拿起了底牌",
+  "log.PutDownCards": "{actor} 埋好了底牌",
+  "log.RevealedCardFromKitty": "{actor} 翻开了一张底牌",
+  "log.GameEndedEarly": "{actor} 提前结束了本局",
+  "log.GameFinished": "本局结束",
+  "log.BonusLevelEarned": "庄家方以较少的人数守庄成功，多升一级",
+  "log.EndOfGameSummary.landlordWon": "庄家方获胜，对方只拿到 {points} 分",
+  "log.EndOfGameSummary.landlordLost": "庄家方失利，对方拿到了 {points} 分",
+  "log.HideThrowHaltingPlayer.hidden": "{actor} 设置为不显示拦下甩牌的玩家",
+  "log.HideThrowHaltingPlayer.shown": "{actor} 设置为显示拦下甩牌的玩家",
+  "log.JackVariation.SingleJack": "{actor} 开启了单张 J 的特殊规则",
+  "log.JackVariation.Disabled": "{actor} 关闭了 J 的特殊规则",
+  "log.TractorRequirementsChanged":
+    "{actor} 把拖拉机要求设为至少 {count} 张相同的牌、连续 {length} 组",
+  "log.BombPolicySet.AllowBombs": "{actor} 开启了炸弹（任意花色）",
+  "log.BombPolicySet.AllowBombsSuitFollowing":
+    "{actor} 开启了炸弹（必须跟花色）",
+  "log.BombPolicySet.NoBombs": "{actor} 关闭了炸弹",
+  "log.CompoundFormatsSet.enabled": "{actor} 开启了彩虹牌型（至少 {n} 张）",
+  "log.CompoundFormatsSet.disabled": "{actor} 关闭了彩虹牌型",
 };
 
 export const dictionaries: Record<Lang, Dict> = { en, zh };
@@ -841,6 +1420,31 @@ export type TranslateFn = (
   key: string,
   vars?: Record<string, string | number>,
 ) => string;
+
+/*
+ * Fills the {placeholders} of a template in ONE pass over the template, so a
+ * substituted value is taken literally: a player called "$&" or "{n}" shows up
+ * as typed instead of being treated as a pattern or filled in again.
+ */
+const interpolate = (
+  template: string,
+  vars: Record<string, string | number>,
+): string =>
+  template.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (placeholder, name) =>
+    Object.prototype.hasOwnProperty.call(vars, name)
+      ? String(vars[name])
+      : placeholder,
+  );
+
+/** Looks `key` up in `lang` (falling back to English, then to the key). */
+export const translateIn = (
+  lang: Lang,
+  key: string,
+  vars?: Record<string, string | number>,
+): string => {
+  const template = dictionaries[lang][key] ?? dictionaries.en[key] ?? key;
+  return vars === undefined ? template : interpolate(template, vars);
+};
 
 interface I18nContextValue {
   lang: Lang;
@@ -879,16 +1483,7 @@ export const I18nProvider = (props: IProps): JSX.Element => {
   }, [lang]);
 
   const value = React.useMemo<I18nContextValue>(() => {
-    const t: TranslateFn = (key, vars) => {
-      const dict = dictionaries[lang];
-      let str = dict[key] ?? dictionaries.en[key] ?? key;
-      if (vars) {
-        Object.entries(vars).forEach(([k, v]) => {
-          str = str.replace(new RegExp(`\\{${k}\\}`, "g"), String(v));
-        });
-      }
-      return str;
-    };
+    const t: TranslateFn = (key, vars) => translateIn(lang, key, vars);
     return {
       lang,
       setLang,
@@ -910,14 +1505,5 @@ export const useTranslation = (): I18nContextValue =>
  * can't consume the React context. It reads the persisted language directly.
  * Prefer `useTranslation` in function components.
  */
-export const translate: TranslateFn = (key, vars) => {
-  const lang = loadLang();
-  const dict = dictionaries[lang];
-  let str = dict[key] ?? dictionaries.en[key] ?? key;
-  if (vars) {
-    Object.entries(vars).forEach(([k, v]) => {
-      str = str.replace(new RegExp(`\\{${k}\\}`, "g"), String(v));
-    });
-  }
-  return str;
-};
+export const translate: TranslateFn = (key, vars) =>
+  translateIn(loadLang(), key, vars);

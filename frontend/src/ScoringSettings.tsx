@@ -176,11 +176,12 @@ export const GameScoringSettings = (props: IProps): JSX.Element => {
         { n: segment.segment.results.landlord_delta },
       );
       if (segment.bonusSegment !== null) {
-        txt += ` If the team is unexpectedly small, they go up ${
-          segment.bonusSegment.results.landlord_delta
-        } level${
-          segment.bonusSegment.results.landlord_delta === 1 ? "" : "s"
-        }.`;
+        txt += t(
+          segment.bonusSegment.results.landlord_delta === 1
+            ? "scoring.smallTeamOne"
+            : "scoring.smallTeamMany",
+          { n: segment.bonusSegment.results.landlord_delta },
+        );
       }
     } else if (segment.segment.results.non_landlord_delta > 0) {
       txt = t(
@@ -357,7 +358,7 @@ export const GameScoringSettings = (props: IProps): JSX.Element => {
           {t("scoring.defaultValue", { value: 2 })}
         </div>
         <div>
-          <label>Grant a bonus level for unexpectedly small team</label>{" "}
+          <label>{t("scoring.smallTeamBonus")}</label>{" "}
           <input
             id="small-team-bonus"
             type="checkbox"

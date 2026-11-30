@@ -45,15 +45,15 @@ const SettingsButton = (): JSX.Element => {
           <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] p-4 sm:p-5">
             <div>
               <h2 className="m-0 text-lg font-bold tracking-tight text-[var(--text-primary)]">
-                Interface settings
+                {t("prefs.title")}
               </h2>
               <p className="m-0 mt-1 text-xs text-[var(--text-secondary)]">
-                Personal display, gameplay and accessibility preferences.
+                {t("prefs.subtitle")}
               </p>
             </div>
             <button
               type="button"
-              aria-label="Close"
+              aria-label={t("settings.close")}
               className="sj-btn sj-btn-ghost !min-h-[36px] !px-3 !text-[var(--text-primary)]"
               onClick={() => setModalOpen(false)}
             >
@@ -74,7 +74,7 @@ const SettingsButton = (): JSX.Element => {
               className="sj-btn sj-btn-primary !min-h-[40px]"
               onClick={() => setModalOpen(false)}
             >
-              Done
+              {t("settings.done")}
             </button>
           </div>
         </div>

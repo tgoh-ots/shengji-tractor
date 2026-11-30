@@ -102,3 +102,51 @@ describe("createStore", () => {
     expect(persist).toHaveBeenCalledWith({ count: 0 }, { count: 5 });
   });
 });
+
+describe("the confetti message", () => {
+  const result = (confetti: boolean) => ({
+    confetti,
+    is_defending: true,
+    is_landlord: false,
+    rank: "A",
+    ranks_up: 1,
+    won_game: true,
+  });
+  const finished = (winners: string[]): GameMessage => ({
+    Broadcast: {
+      message: "The game has finished",
+      data: {
+        actor: 0,
+        actor_name: "alice",
+        variant: {
+          type: "GameFinished",
+          result: {
+            ...Object.fromEntries(winners.map((name) => [name, result(true)])),
+            zed: result(false),
+          },
+        },
+      },
+    },
+  });
+  const confettiFor = (winners: string[]): string | null => {
+    const store = createStore<AppState>(baseState(), () => {});
+    receive(store, finished(winners));
+    return store.get().confetti;
+  };
+
+  it("names the winners as it always has (English)", () => {
+    expect(confettiFor(["alice"])).toBe(
+      "alice successfully defended on the final level!",
+    );
+    expect(confettiFor(["alice", "bob"])).toBe(
+      "alice and bob successfully defended on the final level!",
+    );
+    expect(confettiFor(["alice", "bob", "carol"])).toBe(
+      "alice, bob and carol successfully defended on the final level!",
+    );
+  });
+
+  it("shows nothing when nobody defended the final level", () => {
+    expect(confettiFor([])).toBeNull();
+  });
+});

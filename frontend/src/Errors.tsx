@@ -1,6 +1,7 @@
 import * as React from "react";
 import { AppStateContext } from "./AppStateProvider";
 import Timeout from "./Timeout";
+import { useTranslation } from "./i18n";
 
 import type { JSX } from "react";
 
@@ -10,6 +11,7 @@ interface IProps {
 
 const Errors = (props: IProps): JSX.Element => {
   const { updateState } = React.useContext(AppStateContext);
+  const { t } = useTranslation();
   if (props.errors.length === 0) {
     return <></>;
   }
@@ -18,7 +20,7 @@ const Errors = (props: IProps): JSX.Element => {
       className="errors"
       role="alert"
       onClick={() => updateState({ errors: [] })}
-      title="Dismiss"
+      title={t("errors.dismiss")}
     >
       <Timeout
         timeout={5000}

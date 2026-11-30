@@ -1,6 +1,7 @@
 import * as React from "react";
 import { WebsocketContext } from "./WebsocketProvider";
 import { GameState } from "./gen-types";
+import { useTranslation } from "./i18n";
 
 import type { JSX } from "react";
 
@@ -11,6 +12,7 @@ interface IProps {
 
 const ResetButton = (props: IProps): JSX.Element => {
   const { send } = React.useContext(WebsocketContext);
+  const { t } = useTranslation();
 
   let requester: string | undefined = undefined;
   if ("Draw" in props.state) {
@@ -39,43 +41,43 @@ const ResetButton = (props: IProps): JSX.Element => {
             evt.preventDefault();
             send({ Action: "ResetGame" });
           }}
-          title="Request to return to the game settings screen and re-deal all cards"
+          title={t("reset.requestTitle")}
         >
-          Reset game
+          {t("reset.request")}
         </a>
       </div>
     );
   } else if (requester === props.name) {
     return (
       <div className="reset-block">
-        <p>Waiting for confirmation...</p>
+        <p>{t("reset.waiting")}</p>
         <a
           href={window.location.href}
           onClick={(evt) => {
             evt.preventDefault();
             send({ Action: "CancelResetGame" });
           }}
-          title="Continue playing the game"
+          title={t("reset.continueTitle")}
         >
-          Cancel
+          {t("reset.cancel")}
         </a>
       </div>
     );
   } else {
     return (
       <div className="reset-block">
-        <p>{requester} wants to reset the game</p>
+        <p>{t("reset.wants", { name: requester })}</p>
         <a
           href={window.location.href}
           onClick={() => {
             send({ Action: "ResetGame" });
           }}
-          title="Return to the game settings screen and re-deal all cards"
+          title={t("reset.acceptTitle")}
           style={{
             marginRight: "8px",
           }}
         >
-          Accept
+          {t("reset.accept")}
         </a>
         <a
           href={window.location.href}
@@ -83,9 +85,9 @@ const ResetButton = (props: IProps): JSX.Element => {
             evt.preventDefault();
             send({ Action: "CancelResetGame" });
           }}
-          title="Continue playing the game"
+          title={t("reset.continueTitle")}
         >
-          Cancel
+          {t("reset.cancel")}
         </a>
       </div>
     );

@@ -1,6 +1,5 @@
 import * as React from "react";
 import { WebsocketContext } from "./WebsocketProvider";
-import { TimerContext } from "./TimerProvider";
 import LabeledPlay from "./LabeledPlay";
 import PublicRoomsPane from "./PublicRoomsPane";
 import { useTranslation } from "./i18n";
@@ -20,7 +19,6 @@ const JoinRoom = (props: IProps): JSX.Element => {
     props.room_name.length !== 16,
   );
   const { join } = React.useContext(WebsocketContext);
-  const { setTimeout } = React.useContext(TimerContext);
   const { t, lang } = useTranslation();
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement>): void =>
@@ -49,7 +47,7 @@ const JoinRoom = (props: IProps): JSX.Element => {
   const nonEditableRoomName = (
     <span
       className="sj-chip cursor-pointer font-mono text-base"
-      title="Set the room name"
+      title={t("join.setRoomName")}
       onClick={(evt) => {
         evt.preventDefault();
         setEditable(true);
@@ -68,9 +66,13 @@ const JoinRoom = (props: IProps): JSX.Element => {
     );
   };
 
-  if (shouldGenerate) {
-    setTimeout(generateRoomName, 0);
-  }
+  // We arrived without a room: make one up. In an effect, so that it happens
+  // once (rendering must not schedule work; a render can run more than once).
+  React.useEffect(() => {
+    if (shouldGenerate) {
+      generateRoomName();
+    }
+  }, [shouldGenerate]);
 
   return (
     <div>

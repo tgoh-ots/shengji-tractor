@@ -2,12 +2,13 @@ import * as React from "react";
 import { AppStateContext } from "./AppStateProvider";
 import websocketHandler from "./websocketHandler";
 import { TimerContext } from "./TimerProvider";
-import memoize from "./memoize";
 import WasmContext from "./WasmContext";
 import { isWasmAvailable } from "./detectWasm";
 import { GameMessage } from "./gen-types";
 import { createSocketSlot } from "./socketSlot";
 import { createReplyWatchdog } from "./replyWatchdog";
+import { createReconnectBackoff } from "./reconnectBackoff";
+import { createSerialQueue } from "./serialQueue";
 import {
   RejoinTarget,
   clearRejoinTarget,
@@ -53,60 +54,25 @@ interface IProps {
   children: JSX.Element[] | JSX.Element;
 }
 
-interface IBlobToArrayBufferQueue {
-  enqueue: (blob: Blob, handler: (arr: ArrayBuffer) => void) => void;
-}
+// Binary frames arrive as Blobs. Reading one is asynchronous, and the frames
+// must be applied in arrival order, so they go through one queue (shared by
+// every socket this page opens; see serialQueue.ts).
+const readBlob = (blob: Blob): Promise<ArrayBuffer> => {
+  if (typeof blob.arrayBuffer === "function") {
+    return blob.arrayBuffer();
+  }
+  // Browsers without Blob.arrayBuffer().
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(blob);
+  });
+};
 
-const getFileReader: () => IBlobToArrayBufferQueue = memoize(() => {
-  const queue: Array<{ blob: Blob; handler: (arr: ArrayBuffer) => void }> = [];
-  const fr = new FileReader();
-  fr.onload = () => {
-    const next = queue.shift();
-    if (next !== undefined) {
-      next.handler(fr.result as ArrayBuffer);
-      if (queue.length > 0) {
-        fr.readAsArrayBuffer(queue[0].blob);
-      }
-    }
-  };
-  return {
-    enqueue: (blob: Blob, handler: (arr: ArrayBuffer) => void) => {
-      queue.push({ blob, handler });
-      if (
-        queue.length > 0 &&
-        (fr.readyState === FileReader.EMPTY ||
-          fr.readyState === FileReader.DONE)
-      ) {
-        fr.readAsArrayBuffer(queue[0].blob);
-      }
-    },
-  };
-});
-
-const getBlobArrayBuffer: () => IBlobToArrayBufferQueue = memoize(() => {
-  const queue: Array<{ blob: Blob; handler: (arr: ArrayBuffer) => void }> = [];
-  const inflight: number[] = [];
-  const onload = (arr: ArrayBuffer): void => {
-    const next = queue.shift();
-    if (next !== undefined) {
-      inflight.shift();
-      next.handler(arr);
-      if (queue.length > 0) {
-        inflight.push(0);
-        queue[0].blob.arrayBuffer().then(onload, (err) => console.log(err));
-      }
-    }
-  };
-  return {
-    enqueue: (blob: Blob, handler: (arr: ArrayBuffer) => void) => {
-      queue.push({ blob, handler });
-      if (inflight.length === 0 && queue.length > 0) {
-        inflight.push(0);
-        blob.arrayBuffer().then(onload, (err) => console.log(err));
-      }
-    },
-  };
-});
+const frameQueue = createSerialQueue(readBlob, (error) =>
+  console.error("Failed to read a websocket frame:", error),
+);
 
 const joinRoomMessage = (target: RejoinTarget): string =>
   JSON.stringify({
@@ -127,7 +93,6 @@ const WebsocketProvider: React.FunctionComponent<
   // to reclaim the same seat. A `Kicked` message or a deliberate leave suppress
   // reconnection.
   const deliberateCloseRef = React.useRef<boolean>(false);
-  const reconnectAttemptsRef = React.useRef<number>(0);
   const reconnectTimerRef = React.useRef<number | null>(null);
   const connectRef = React.useRef<() => void>(() => {});
 
@@ -154,6 +119,10 @@ const WebsocketProvider: React.FunctionComponent<
     setTimeoutRef.current = setTimeout;
     clearTimeoutRef.current = clearTimeout;
   }, [setTimeout, clearTimeout]);
+
+  // How long to wait before the next automatic reconnect (see
+  // reconnectBackoff.ts for when it starts over).
+  const [backoff] = React.useState(createReconnectBackoff);
 
   // THE socket. Opening a new one closes and silences the previous one, so
   // there is never more than one live connection (see socketSlot.ts).
@@ -217,13 +186,10 @@ const WebsocketProvider: React.FunctionComponent<
         return;
       }
       updateStateRef.current({ reconnecting: true });
-      const attempt = reconnectAttemptsRef.current;
-      const delay = Math.min(1000 * 2 ** attempt, 10000);
-      reconnectAttemptsRef.current = attempt + 1;
       reconnectTimerRef.current = window.setTimeout(() => {
         reconnectTimerRef.current = null;
         connectRef.current();
-      }, delay);
+      }, backoff.nextDelay());
     };
 
     // A decoded frame from the current socket.
@@ -241,6 +207,11 @@ const WebsocketProvider: React.FunctionComponent<
       // handshake confirms the join; an `Error` instead means it was refused.
       const joined = "State" in message ? joins.stateReceived() : null;
       const refused = "Error" in message && joins.errorReceived();
+      if (joined !== null) {
+        // Only now has this connection proved itself; the socket opening did
+        // not (a server can accept a connection and close it straight away).
+        backoff.reset();
+      }
       // A FUNCTION update: frames can arrive back to back, before React has
       // rendered the previous one, and each must build on the one before it
       // (e.g. two chat lines must both end up in `messages`).
@@ -268,7 +239,6 @@ const WebsocketProvider: React.FunctionComponent<
 
       slot.open(() => new WebSocket(computeUri()), {
         open: (ws) => {
-          reconnectAttemptsRef.current = 0;
           updateStateRef.current({
             connected: true,
             everConnected: true,
@@ -334,13 +304,7 @@ const WebsocketProvider: React.FunctionComponent<
               }
             };
 
-            if (event.data.arrayBuffer !== undefined) {
-              const b2a = getBlobArrayBuffer();
-              b2a.enqueue(event.data, f);
-            } else {
-              const frs = getFileReader();
-              frs.enqueue(event.data, f);
-            }
+            frameQueue.enqueue(event.data, f);
           }
         },
       });
@@ -360,16 +324,21 @@ const WebsocketProvider: React.FunctionComponent<
     };
   }, []);
 
+  // A message can only be sent on an OPEN socket. Anything else is dropped
+  // (not thrown), and since the server will never answer a message it did not
+  // get, nothing is expected back for it either.
   const send = (value: any, options?: SendOptions): void => {
-    watchdog.requestSent(options);
-    slot.current()?.send(JSON.stringify(value));
+    if (slot.send(JSON.stringify(value))) {
+      watchdog.requestSent(options);
+    }
   };
 
   const join = (roomName: string, name: string): void => {
     const target = { roomName, name };
-    joins.requested(target);
-    watchdog.requestSent();
-    slot.current()?.send(joinRoomMessage(target));
+    if (slot.send(joinRoomMessage(target))) {
+      joins.requested(target);
+      watchdog.requestSent();
+    }
   };
 
   // Manual "Reconnect now" — reset backoff and reconnect immediately, replaying
@@ -378,7 +347,7 @@ const WebsocketProvider: React.FunctionComponent<
   // finds (still CONNECTING, or open but presumed dead) instead of adding one.
   const reconnectNow = (): void => {
     deliberateCloseRef.current = false;
-    reconnectAttemptsRef.current = 0;
+    backoff.reset();
     if (reconnectTimerRef.current !== null) {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;

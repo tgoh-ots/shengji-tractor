@@ -14,6 +14,8 @@
  */
 
 export interface SocketLike {
+  readyState: number;
+  send: (data: string) => void;
   close: () => void;
   addEventListener: (type: string, listener: (event: any) => void) => void;
 }
@@ -35,9 +37,18 @@ export interface SocketSlot<S> {
    * and wires `handlers` to it.
    */
   open: (create: () => S, handlers: SocketHandlers<S>) => S;
+  /**
+   * Sends on the current socket if it is OPEN, and says whether it did. A
+   * message is NOT sent (and nothing is thrown) while the socket is still
+   * connecting, once it is closing or closed, or when there is none.
+   */
+  send: (data: string) => boolean;
   /** Closes and silences the current socket, leaving the slot empty. */
   release: () => void;
 }
+
+/** `WebSocket.OPEN`. */
+const OPEN = 1;
 
 export const createSocketSlot = <S extends SocketLike>(): SocketSlot<S> => {
   let current: S | null = null;
@@ -75,6 +86,15 @@ export const createSocketSlot = <S extends SocketLike>(): SocketSlot<S> => {
         }
       });
       return socket;
+    },
+    send: (data) => {
+      // `WebSocket.send` throws while CONNECTING and silently discards once
+      // CLOSING/CLOSED; neither is a message the server will answer.
+      if (current === null || current.readyState !== OPEN) {
+        return false;
+      }
+      current.send(data);
+      return true;
     },
     release,
   };

@@ -1,4 +1,5 @@
 import memoize from "./memoize";
+import { translate } from "./i18n";
 
 const getContext = memoize(() => new window.AudioContext());
 
@@ -15,7 +16,7 @@ const beep = (vol: number, freq: number, duration: number): void => {
     v.start(beepContext.currentTime);
     v.stop(beepContext.currentTime + duration * 0.001);
   } else {
-    alert("Your browser doesn't support the beep feature! Beep!");
+    alert(translate("beep.unsupported"));
   }
 };
 

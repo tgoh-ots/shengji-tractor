@@ -2,7 +2,8 @@ import * as React from "react";
 import ChatInput from "./ChatInput";
 import ChatMessage, { Message } from "./ChatMessage";
 import { WebsocketContext } from "./WebsocketProvider";
-import { SettingsContext } from "./AppStateProvider";
+import { AppStateContext, SettingsContext } from "./AppStateProvider";
+import { playerNames } from "./gameLog";
 
 import type { JSX } from "react";
 
@@ -14,6 +15,12 @@ const Chat = (props: IProps): JSX.Element => {
   const anchor = React.useRef<HTMLDivElement | null>(null);
   const { send } = React.useContext(WebsocketContext);
   const settings = React.useContext(SettingsContext);
+  const { state } = React.useContext(AppStateContext);
+  // Log lines name players by id; resolve them against the current roster.
+  const nameOf = React.useMemo(
+    () => playerNames(state.gameState),
+    [state.gameState],
+  );
 
   React.useEffect(() => {
     if (anchor.current !== null) {
@@ -38,7 +45,7 @@ const Chat = (props: IProps): JSX.Element => {
         <div className="chat">
           <div className="messages">
             {props.messages.map((m, idx) => (
-              <ChatMessage message={m} key={idx} />
+              <ChatMessage message={m} nameOf={nameOf} key={idx} />
             ))}
             <div className="chat-anchor" ref={anchor} />
           </div>

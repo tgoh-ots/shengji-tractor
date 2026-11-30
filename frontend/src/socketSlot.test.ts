@@ -10,6 +10,7 @@ const CLOSED = 3;
 class FakeSocket {
   readyState = CONNECTING;
   closeCalls = 0;
+  sent: string[] = [];
   private readonly listeners: Record<string, Array<(event: any) => void>> = {};
 
   addEventListener(type: string, listener: (event: any) => void): void {
@@ -23,6 +24,14 @@ class FakeSocket {
   connected(): void {
     this.readyState = OPEN;
     this.emit("open");
+  }
+
+  // Like the real thing: throws while CONNECTING.
+  send(data: string): void {
+    if (this.readyState === CONNECTING) {
+      throw new Error("InvalidStateError: still in CONNECTING state");
+    }
+    this.sent.push(data);
   }
 
   close(): void {
@@ -174,5 +183,51 @@ describe("socketSlot: there is only ever one live socket", () => {
     expect(slot.current()).toBeNull();
     socket.emit("message", { data: "late" });
     expect(calls).toEqual([]);
+  });
+});
+
+describe("socketSlot.send: only an OPEN socket carries a message", () => {
+  it("sends on an open socket and says so", () => {
+    const { slot, connect } = setup();
+    const socket = connect();
+    socket.connected();
+
+    expect(slot.send("hello")).toBe(true);
+    expect(socket.sent).toEqual(["hello"]);
+  });
+
+  it("neither throws nor sends while the socket is still CONNECTING", () => {
+    const { slot, connect } = setup();
+    const socket = connect();
+
+    expect(slot.send("too early")).toBe(false);
+    expect(socket.sent).toEqual([]);
+  });
+
+  it("does not send on a closed socket", () => {
+    const { slot, connect } = setup();
+    const socket = connect();
+    socket.connected();
+    socket.close();
+
+    expect(slot.send("too late")).toBe(false);
+    expect(socket.sent).toEqual([]);
+  });
+
+  it("does not send when there is no socket", () => {
+    const { slot } = setup();
+    expect(slot.send("nobody home")).toBe(false);
+  });
+
+  it("sends on the current socket, never a superseded one", () => {
+    const { slot, connect } = setup();
+    const first = connect();
+    first.connected();
+    const second = connect();
+    second.connected();
+
+    expect(slot.send("hello")).toBe(true);
+    expect(first.sent).toEqual([]);
+    expect(second.sent).toEqual(["hello"]);
   });
 });

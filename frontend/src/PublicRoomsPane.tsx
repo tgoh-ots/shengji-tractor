@@ -1,5 +1,6 @@
 import * as React from "react";
 import { useEffect, useState, type JSX } from "react";
+import { useTranslation } from "./i18n";
 
 interface IProps {
   setRoomName: (name: string) => void;
@@ -7,6 +8,7 @@ interface IProps {
 
 const PublicRoomsPane = (props: IProps): JSX.Element => {
   const [publicRooms, setPublicRooms] = useState<any[]>([]);
+  const { t } = useTranslation();
 
   useEffect(() => {
     loadPublicRooms();
@@ -32,10 +34,10 @@ const PublicRoomsPane = (props: IProps): JSX.Element => {
       <div className="mb-3 flex items-center justify-between gap-2">
         <div>
           <h3 className="m-0 text-base font-bold tracking-tight text-[var(--text-primary)]">
-            Public rooms
+            {t("rooms.title")}
           </h3>
           <p className="m-0 mt-0.5 text-xs text-[var(--text-secondary)]">
-            Open games anyone can join — find new friends to play with.
+            {t("rooms.subtitle")}
           </p>
         </div>
         <button
@@ -43,12 +45,12 @@ const PublicRoomsPane = (props: IProps): JSX.Element => {
           onClick={loadPublicRooms}
           className="sj-btn !min-h-[44px] !px-3 !py-1 !text-sm"
         >
-          Refresh
+          {t("rooms.refresh")}
         </button>
       </div>
       {publicRooms.length === 0 ? (
         <p className="m-0 rounded-[var(--radius-xl)] border border-dashed border-[var(--border-strong)] px-3 py-4 text-center text-sm text-[var(--text-secondary)]">
-          No public rooms available right now.
+          {t("rooms.none")}
         </p>
       ) : (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
@@ -62,7 +64,9 @@ const PublicRoomsPane = (props: IProps): JSX.Element => {
                 <span className="font-mono text-sm font-semibold text-[var(--text-primary)]">
                   {roomInfo.name}
                 </span>
-                <span className="sj-chip">{roomInfo.num_players} players</span>
+                <span className="sj-chip">
+                  {t("rooms.players", { n: roomInfo.num_players })}
+                </span>
               </button>
             </li>
           ))}

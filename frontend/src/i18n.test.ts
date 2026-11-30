@@ -1,4 +1,4 @@
-import { dictionaries } from "./i18n";
+import { dictionaries, translateIn } from "./i18n";
 
 const { en, zh } = dictionaries;
 
@@ -38,5 +38,32 @@ describe("i18n dictionaries", () => {
       .filter(([key, value]) => !allowed.has(key) && CHINESE.test(value))
       .map(([key]) => key);
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("translateIn", () => {
+  it("fills placeholders", () => {
+    expect(translateIn("en", "rooms.players", { n: 3 })).toBe("3 players");
+    expect(translateIn("zh", "rooms.players", { n: 3 })).toBe("3 位玩家");
+  });
+
+  it("takes values literally, whatever a player chose to be called", () => {
+    // `$&` and friends mean something to String.replace; a name is just a name.
+    expect(translateIn("en", "reset.wants", { name: "$& $1 $$" })).toBe(
+      "$& $1 $$ wants to reset the game",
+    );
+    // A value that looks like a placeholder is not filled in a second time.
+    expect(translateIn("en", "points.willGoUp", { name: "{n}", n: 2 })).toBe(
+      "{n}'s team will go up 2 level(s)",
+    );
+  });
+
+  it("leaves a placeholder it was given no value for", () => {
+    expect(translateIn("en", "rooms.players", {})).toBe("{n} players");
+  });
+
+  it("falls back to English, then to the key", () => {
+    expect(translateIn("zh", "no.such.key")).toBe("no.such.key");
+    expect(translateIn("en", "no.such.key", { n: 1 })).toBe("no.such.key");
   });
 });

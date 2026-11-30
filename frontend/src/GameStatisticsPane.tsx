@@ -1,6 +1,7 @@
 import * as React from "react";
 import { GameStatistics } from "./state/GameStatistics";
 import styled from "styled-components";
+import { TranslateFn, useTranslation } from "./i18n";
 
 import type { JSX } from "react";
 
@@ -17,18 +18,26 @@ const Cell = styled.div`
   display: table-cell;
 `;
 
-const percentage = (numerator: number, denominator: number): string => {
+const percentage = (
+  numerator: number,
+  denominator: number,
+  t: TranslateFn,
+): string => {
   if (denominator > 0) {
     return ((numerator / denominator) * 100).toFixed(2) + "%";
   }
-  return "n/a";
+  return t("stats.na");
 };
 
-const ranksPerGame = (ranks: number, numGames: number): string => {
+const ranksPerGame = (
+  ranks: number,
+  numGames: number,
+  t: TranslateFn,
+): string => {
   if (numGames > 0) {
     return (ranks / numGames).toFixed(3);
   }
-  return "n/a";
+  return t("stats.na");
 };
 
 interface RowIProps {
@@ -42,12 +51,13 @@ const GameStatisticsRow = ({
   numPlayed,
   numWon,
 }: RowIProps): JSX.Element => {
+  const { t } = useTranslation();
   return (
     <Row>
       <LabelCell>{label}</LabelCell>
       <Cell>{numPlayed}</Cell>
       <Cell>{numWon}</Cell>
-      <Cell>{percentage(numWon, numPlayed)}</Cell>
+      <Cell>{percentage(numWon, numPlayed, t)}</Cell>
     </Row>
   );
 };
@@ -58,6 +68,7 @@ interface IProps {
 
 const GameStatisticsPane = (props: IProps): JSX.Element => {
   const { gameStatistics } = props;
+  const { t } = useTranslation();
 
   const gamesPlayedAsAttacking =
     gameStatistics.gamesPlayed - gameStatistics.gamesPlayedAsDefending;
@@ -66,47 +77,51 @@ const GameStatisticsPane = (props: IProps): JSX.Element => {
 
   return (
     <div className="gameStatistics">
-      <h3>win statistics</h3>
+      <h3>{t("stats.wins")}</h3>
       <div style={{ display: "table" }}>
         <Row>
           <Cell />
-          <LabelCell>played</LabelCell>
-          <LabelCell>won</LabelCell>
-          <LabelCell>percentage</LabelCell>
+          <LabelCell>{t("stats.played")}</LabelCell>
+          <LabelCell>{t("stats.won")}</LabelCell>
+          <LabelCell>{t("stats.percentage")}</LabelCell>
         </Row>
         <GameStatisticsRow
-          label={"attacking"}
+          label={t("stats.attacking")}
           numPlayed={gamesPlayedAsAttacking}
           numWon={gamesWonAsAttacking}
         />
         <GameStatisticsRow
-          label={"defending"}
+          label={t("stats.defending")}
           numPlayed={gameStatistics.gamesPlayedAsDefending}
           numWon={gameStatistics.gamesWonAsDefending}
         />
         <GameStatisticsRow
-          label={"as landlord"}
+          label={t("stats.asLandlord")}
           numPlayed={gameStatistics.gamesPlayedAsLandlord}
           numWon={gameStatistics.gamesWonAsLandlord}
         />
         <GameStatisticsRow
-          label={"total"}
+          label={t("stats.total")}
           numPlayed={gameStatistics.gamesPlayed}
           numWon={gameStatistics.gamesWon}
         />
       </div>
-      <h3>rank up statistics</h3>
+      <h3>{t("stats.rankUp")}</h3>
       <div style={{ display: "table" }}>
         <Row>
-          <LabelCell>ranks/game</LabelCell>
+          <LabelCell>{t("stats.ranksPerGame")}</LabelCell>
           <Cell>
-            {ranksPerGame(gameStatistics.ranksUp, gameStatistics.gamesPlayed)}
+            {ranksPerGame(
+              gameStatistics.ranksUp,
+              gameStatistics.gamesPlayed,
+              t,
+            )}
           </Cell>
         </Row>
         <Row>
-          <LabelCell>ranks/win</LabelCell>
+          <LabelCell>{t("stats.ranksPerWin")}</LabelCell>
           <Cell>
-            {ranksPerGame(gameStatistics.ranksUp, gameStatistics.gamesWon)}
+            {ranksPerGame(gameStatistics.ranksUp, gameStatistics.gamesWon, t)}
           </Cell>
         </Row>
       </div>

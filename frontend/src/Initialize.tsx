@@ -125,31 +125,35 @@ const DifficultySettings = (props: IDifficultyProps): JSX.Element => {
   const [modalOpen, setModalOpen] = React.useState<boolean>(false);
   const s = (
     <>
-      <SettingRow label="Friend selection restriction">
+      <SettingRow label={t("settings.friendSelection")}>
         <SettingSelect
           value={props.state.propagated.friend_selection_policy}
           onChange={props.setFriendSelectionPolicy}
         >
-          <option value="Unrestricted">Non-trump cards</option>
-          <option value="TrumpsIncluded">All cards, including trumps</option>
+          <option value="Unrestricted">
+            {t("settings.friendSelection.Unrestricted")}
+          </option>
+          <option value="TrumpsIncluded">
+            {t("settings.friendSelection.TrumpsIncluded")}
+          </option>
           <option value="HighestCardNotAllowed">
-            Non-trump cards, except the highest
+            {t("settings.friendSelection.HighestCardNotAllowed")}
           </option>
           <option value="PointCardNotAllowed">
-            Non-trump, non-point cards (except K when playing A)
+            {t("settings.friendSelection.PointCardNotAllowed")}
           </option>
         </SettingSelect>
       </SettingRow>
-      <SettingRow label="Multiple joining policy">
+      <SettingRow label={t("settings.multipleJoin")}>
         <SettingSelect
           value={props.state.propagated.multiple_join_policy}
           onChange={props.setMultipleJoinPolicy}
         >
           <option value="Unrestricted">
-            Players can join the defending team multiple times.
+            {t("settings.multipleJoin.Unrestricted")}
           </option>
           <option value="NoDoubleJoin">
-            Each player can only join the defending team once.
+            {t("settings.multipleJoin.NoDoubleJoin")}
           </option>
         </SettingSelect>
       </SettingRow>
