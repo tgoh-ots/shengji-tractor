@@ -1,0 +1,15 @@
+MATCH pairs=200 seed=0x1260000 A=[gm:w=64,f=evidence-gate] B=[gm:w=64] threads=4
+  [25/200 decks, 525s]
+  [50/200 decks, 1116s]
+  [75/200 decks, 1652s]
+  [100/200 decks, 2203s]
+  [125/200 decks, 2739s]
+  [150/200 decks, 3256s]
+  [175/200 decks, 3744s]
+  [200/200 decks, 4290s]
+=== gm:w=64,f=evidence-gate vs gm:w=64  (200 decks × 2 orientations = 400 hands, 200 paired) ===
+  gm:w=64,f=evidence-gate win-rate: 51.2%  (Wilson95 [46.4, 56.1]; paired-bootstrap95 [48.0, 54.8])
+  gm:w=64,f=evidence-gate paired margin: +0.50 pts/hand   CI half-width: ±3.4pp   80%-power MDE: ±4.9pp
+  gm:w=64,f=evidence-gate paired level utility: +0.025 levels/hand
+  paired margin bootstrap95 [-2.42, +3.44] pts   level utility bootstrap95 [-0.055, +0.107]
+  A win-rate as landlord team 55.0%, as attackers 47.5%   failed decks: 0   elapsed 4290s

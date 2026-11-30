@@ -10,8 +10,11 @@ cautious rule for overruling the playbook (the *evidence gate*), is a small gain
 at no cost: positive in all five runs, +0.07 to +0.12 points per decision
 depending on the oracle, with the pooled interval clear of zero under both — and
 in a head-to-head match at 16 worlds it beats the ungated search 54.5% to 45.5%
-(+4.5 points a hand). On that evidence it was **turned on by default for the
-Grandmaster tier and ✨ on 2026-11-30** (`GM_FEATURES=none` turns it off). No
+(+4.5 points a hand). At 64 worlds the two are indistinguishable (51.2%), as
+expected of a rule whose bar falls with depth. On that evidence — a gain where
+the search is shallow, no cost where it is deep — it was **turned on by default
+for the Grandmaster tier and ✨ on 2026-11-30** (`GM_FEATURES=none` turns it
+off). No
 *different* algorithm out-plays Grandmaster; this is Grandmaster, using its own
 rollouts more carefully.
 
@@ -316,19 +319,21 @@ simulation cost mid-hand and most of it late, multiplied by the batch.
   the ungated search — 300 mirrored decks, both orientations, 16 worlds, fixed
   work (`match_gate_vs_gm_w16.txt`):
 
-  | | gated vs ungated Grandmaster |
-  |---|---|
-  | win rate | **54.5%** (paired bootstrap 95%: 51.5–57.5) |
-  | point margin per hand | **+4.5** (95%: +2.2 to +6.9) |
-  | level utility per hand | +0.117 (95%: +0.050 to +0.182) |
+  | gated vs ungated Grandmaster | 16 worlds, 300 decks | 64 worlds, 200 decks |
+  |---|---|---|
+  | win rate | **54.5%** (95%: 51.5–57.5) | 51.2% (95%: 48.0–54.8) |
+  | point margin per hand | **+4.5** (95%: +2.2 to +6.9) | +0.5 (95%: −2.4 to +3.4) |
+  | level utility per hand | +0.117 (95%: +0.050 to +0.182) | +0.025 (95%: −0.055 to +0.107) |
 
-  That is what +0.1 per decision predicts (about 25 decisions a hand for each of
-  two partners), and it is the first head-to-head result in this repository's
-  search experiments whose interval excludes zero. (A second match at 64 worlds
-  is running as this is written; its output will be `match_gate_vs_gm_w64.txt`.)
-  The gate
-  changes Grandmaster's character — it overrules the playbook less often at low
-  depth — and is now its default.
+  At 16 worlds that is what +0.1 per decision predicts (about 25 decisions a
+  hand for each of two partners), and it is the first head-to-head result in
+  this repository's search experiments whose interval excludes zero. At 64
+  worlds the effect is no longer detectable: the gate's bar falls as worlds
+  accumulate, so with enough of them it converges on the old rule. The gate is
+  therefore a gain where the search is shallow — ✨, a loaded server, the
+  time-starved opening leads — and neutral where it is deep. It changes
+  Grandmaster's character (it overrules the playbook less often at low depth)
+  and is now its default.
 
 ## What the review changed
 
@@ -381,8 +386,8 @@ and card conservation in every sampled world.
   and sequential halving are both clean nulls.
 * **How the root's answer is used does.** The evidence gate is the one measured
   improvement to Grandmaster: about +0.1 per decision on every fresh set of
-  deals and under both oracles, and 54.5% of hands head to head at 16 worlds. It
-  is now the default for the Grandmaster tier and ✨ (`GM_FEATURES=none` restores
+  deals and under both oracles, 54.5% of hands head to head at 16 worlds, and no
+  detectable difference at 64. It is now the default for the Grandmaster tier and ✨ (`GM_FEATURES=none` restores
   the old rule). The cost is one of character, not strength: at low depth it
   makes Grandmaster play the playbook's move more often, which narrows the
   "different style from Enoch" the tier is advertised with. It matters most
