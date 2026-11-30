@@ -6,7 +6,7 @@ const placeholders = (value: string): string[] =>
   (value.match(/\{[A-Za-z]+\}/g) ?? []).sort();
 
 // CJK ideographs plus CJK / full-width punctuation.
-const CHINESE = /[　-〿㐀-鿿豈-﫿＀-￯]/;
+const CHINESE = /[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/;
 
 describe("i18n dictionaries", () => {
   it("define exactly the same keys in en and zh", () => {

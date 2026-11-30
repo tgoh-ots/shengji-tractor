@@ -6,6 +6,7 @@ import SettingsPane from "./SettingsPane";
 import { Tooltip } from "react-tooltip";
 import { Settings } from "./state/Settings";
 import { AppStateContext } from "./AppStateProvider";
+import { useTranslation } from "./i18n";
 
 import type { JSX } from "react";
 
@@ -21,14 +22,15 @@ const contentStyle: React.CSSProperties = {
 const SettingsButton = (): JSX.Element => {
   const [modalOpen, setModalOpen] = React.useState<boolean>(false);
   const { state, updateState } = React.useContext(AppStateContext);
+  const { t } = useTranslation();
   return (
     <>
       <Tooltip id="settingsTip" place="top" />
       <IconButton
         onClick={() => setModalOpen(true)}
-        aria-label="Settings"
+        aria-label={t("toolbar.settings")}
         data-tooltip-id="settingsTip"
-        data-tooltip-content="Change user interface settings"
+        data-tooltip-content={t("settings.interfaceTip")}
       >
         <Gear width="2em" />
       </IconButton>

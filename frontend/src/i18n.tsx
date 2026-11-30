@@ -216,6 +216,7 @@ const en: Dict = {
 
   // Lobby: game settings
   "settings.title": "Game settings",
+  "settings.interfaceTip": "Change user interface settings",
   "settings.open": "Open",
   "settings.close": "Close",
   "settings.done": "Done",
@@ -617,6 +618,7 @@ const zh: Dict = {
 
   // Lobby: game settings
   "settings.title": "游戏设置",
+  "settings.interfaceTip": "更改界面设置",
   "settings.open": "打开",
   "settings.close": "关闭",
   "settings.done": "完成",
@@ -729,8 +731,9 @@ const zh: Dict = {
     "用单张 J 赢下最后一轮时，庄家方退回到 2",
   "settings.jackVariation.Disabled": "不使用 J 的特殊规则",
   "settings.difficulty.label": "难度设置",
-  "settings.difficulty.hint": "选朋友、升级、罚分与收回出牌。",
-  "settings.difficulty.subtitle": "选朋友、升级、分数显示、罚分与收回出牌。",
+  "settings.difficulty.hint": "选朋友、升级、罚分，以及收回出牌 / 叫牌。",
+  "settings.difficulty.subtitle":
+    "选朋友、升级、分数显示、罚分，以及收回出牌 / 叫牌。",
   "settings.advancement": "升级规则",
   "settings.advancement.Unrestricted": "A 必打",
   "settings.advancement.FullyUnrestricted": "无限制",
