@@ -135,9 +135,14 @@ impl<S: State> Storage<S, ()> for HashMapStorage<S> {
             }
             m.insert(key.clone(), (new_state, Instant::now()));
         }
-        drop(m);
-
+        // Take the subscriber lock BEFORE giving up the state lock, so that
+        // messages go out in the order the states were written. Releasing the
+        // state lock first let a second operation write, and then win the race
+        // to publish — its newer state arrived first and was overwritten on
+        // every client by the older one that followed. (State lock, then
+        // subscriber lock, is the order every other method here uses.)
         let mut s = self.subscribers.lock().await;
+        drop(m);
         for m in messages {
             Self::publish(&mut *s, &key, m);
         }
@@ -343,6 +348,59 @@ mod tests {
             })
             .await
             .unwrap();
+    }
+
+    /// Subscribers must see states in the order they were written. Each
+    /// operation here publishes the version it wrote; with operations racing on
+    /// several threads, a subscriber must never receive a version lower than one
+    /// it has already seen.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn messages_are_published_in_the_order_states_are_written() {
+        let storage = storage();
+        create(&storage, b"room", true).await;
+        let mut seen = storage
+            .clone()
+            .subscribe(b"room".to_vec(), 1)
+            .await
+            .unwrap();
+
+        let writers: Vec<_> = (0..8)
+            .map(|_| {
+                let storage = storage.clone();
+                tokio::spawn(async move {
+                    for _ in 0..500 {
+                        storage
+                            .clone()
+                            .execute_operation_with_messages::<(), _>(
+                                b"room".to_vec(),
+                                |mut room| {
+                                    room.version += 1;
+                                    let announced = room.version.to_string();
+                                    Ok((room, vec![announced]))
+                                },
+                            )
+                            .await
+                            .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.await.unwrap();
+        }
+
+        let mut last = 0u64;
+        let mut received = 0;
+        while let Ok(message) = seen.try_recv() {
+            let version: u64 = message.parse().unwrap();
+            assert!(
+                version > last,
+                "version {version} was delivered after version {last}"
+            );
+            last = version;
+            received += 1;
+        }
+        assert_eq!(received, 8 * 500);
     }
 
     #[tokio::test]

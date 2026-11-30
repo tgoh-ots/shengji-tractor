@@ -39,34 +39,51 @@ pub async fn load_dump_file<S: Storage<VersionedGame, E>, E: Send + std::fmt::De
     logger: Logger,
     backend_storage: S,
 ) -> Result<usize, anyhow::Error> {
+    let dump = try_read_file_opt::<HashMap<String, serde_json::Value>>(&DUMP_PATH).await?;
+    match dump {
+        Some(dump) => Ok(restore_rooms(logger, backend_storage, dump).await),
+        None => Ok(0),
+    }
+}
+
+/// Put every decodable room of a state dump into storage; returns how many.
+async fn restore_rooms<S: Storage<VersionedGame, E>, E: Send + std::fmt::Debug>(
+    logger: Logger,
+    backend_storage: S,
+    dump: HashMap<String, serde_json::Value>,
+) -> usize {
     let mut num_games_loaded = 0usize;
 
-    let dump = try_read_file_opt::<HashMap<String, serde_json::Value>>(&DUMP_PATH).await?;
-    let dump = match dump {
-        Some(dump) => dump,
-        None => return Ok(0),
-    };
-
-    let futures = dump.into_iter().map(|(room_name, v)| {
-        serde_json::from_value(v).map(|game| {
-            backend_storage.clone().put(VersionedGame {
+    // One room per entry, each on its own: a room this build can no longer
+    // decode (a state written by an older or newer version) is logged and
+    // skipped. It used to abort the whole restore, losing every room after it.
+    for (room_name, v) in dump {
+        let game = match serde_json::from_value(v) {
+            Ok(game) => game,
+            Err(e) => {
+                error!(logger, "Skipping a room that could not be decoded";
+                    "room" => &room_name, "error" => format!("{e}"));
+                continue;
+            }
+        };
+        let stored = backend_storage
+            .clone()
+            .put(VersionedGame {
                 room_name: room_name.as_bytes().to_vec(),
                 game,
                 associated_websockets: HashMap::new(),
                 monotonic_id: 1,
+                game_version: 0,
             })
-        })
-    });
-
-    for f in futures {
-        if let Ok(()) = f?.await {
+            .await;
+        if stored.is_ok() {
             num_games_loaded += 1;
         } else {
-            error!(logger, "Failed to upsert initial game state");
+            error!(logger, "Failed to upsert initial game state"; "room" => &room_name);
         }
     }
 
-    Ok(num_games_loaded)
+    num_games_loaded
 }
 
 pub async fn load_state(
@@ -197,6 +214,16 @@ pub async fn public_games(
         .map_err(|_| "failed to get ongoing games")?;
     for room_name in keys {
         if let Ok(versioned_game) = backend_storage.clone().get(room_name.clone()).await {
+            // A game whose players have all gone is kept for a while so they can
+            // come back to it, but it is not a table a stranger should be sent
+            // to: nobody is there.
+            let anyone_connected = versioned_game
+                .associated_websockets
+                .values()
+                .any(|sockets| !sockets.is_empty());
+            if !anyone_connected {
+                continue;
+            }
             if let GameVisibility::Public = versioned_game.game.game_visibility() {
                 if let Ok(name) = String::from_utf8(room_name.clone()) {
                     public_games.push(PublicGameInfo {
@@ -210,4 +237,43 @@ pub async fn public_games(
 
     public_games.sort_by_key(|p| (-(p.num_players as isize), p.name.clone()));
     Ok(Json(public_games))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use slog::{o, Drain, Logger};
+    use storage::{HashMapStorage, Storage};
+
+    use super::restore_rooms;
+    use crate::serving_types::VersionedGame;
+
+    /// One room the current build cannot decode must not cost every other room
+    /// in the dump. It used to: the first decode error aborted the restore.
+    #[tokio::test]
+    async fn an_undecodable_room_does_not_abort_the_restore() {
+        let logger = Logger::root(slog::Discard.fuse(), o!());
+        let storage = HashMapStorage::<VersionedGame>::new(logger.clone());
+        let good = serde_json::to_value(shengji_core::game_state::GameState::Initialize(
+            shengji_core::game_state::initialize_phase::InitializePhase::new(),
+        ))
+        .unwrap();
+        let mut dump = HashMap::new();
+        for name in ["a", "b", "c", "d"] {
+            dump.insert(name.to_string(), good.clone());
+        }
+        dump.insert(
+            "from-another-version".to_string(),
+            serde_json::json!({"NoSuchPhase": {}}),
+        );
+
+        assert_eq!(restore_rooms(logger, storage.clone(), dump).await, 4);
+        let mut keys = storage.get_all_keys().await.unwrap();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [b"a".to_vec(), b"b".to_vec(), b"c".to_vec(), b"d".to_vec()]
+        );
+    }
 }

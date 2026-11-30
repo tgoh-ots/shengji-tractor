@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::bail;
 use slog::{debug, error, info, o, Logger};
@@ -8,7 +8,8 @@ use tokio::sync::{mpsc, oneshot, Mutex, Semaphore};
 
 use shengji_core::bot::{
     advice::suggest_play, apply_planned_bot_action, classify_next_bot_work,
-    confirm_reset_for_absent_humans, plan_next_bot_action, BotPause, BotStep, NextBotWork,
+    confirm_reset_for_absent_humans, pending_bot_bid, plan_next_bot_action, BotPause, BotStep,
+    NextBotWork,
 };
 use shengji_core::game_state::GameState;
 use shengji_core::interactive::{Action, InteractiveGame};
@@ -49,6 +50,39 @@ pub struct BotRuntime {
     rooms: Arc<StdMutex<HashMap<String, RoomDriveState>>>,
     search_slots: Arc<Semaphore>,
     max_parallel_searches: usize,
+    suggestions: Arc<StdMutex<SuggestionGate>>,
+}
+
+/// Most "suggest a play" requests that may be waiting for, or holding, a search
+/// slot at once across the whole process. Each is a multi-second search on the
+/// same slot the bots use, so an unbounded queue of them is an unbounded delay
+/// for every bot in every room.
+const MAX_SUGGESTIONS_IN_FLIGHT: usize = 8;
+
+/// How long a seat's last accepted suggestion is remembered. Only has to exceed
+/// any configured cooldown; it bounds the map, nothing else.
+const SUGGESTION_MEMORY: Duration = Duration::from_secs(120);
+
+/// Throttle state for the "suggest a play" button, shared by every connection.
+#[derive(Debug, Default)]
+struct SuggestionGate {
+    /// When each SEAT (room + player) last had a suggestion accepted.
+    last_accepted: HashMap<(String, PlayerID), Instant>,
+    in_flight: usize,
+}
+
+/// Proof that a suggestion was admitted; releases its place in the queue when
+/// dropped.
+#[derive(Debug)]
+struct SuggestionTicket {
+    gate: Arc<StdMutex<SuggestionGate>>,
+}
+
+impl Drop for SuggestionTicket {
+    fn drop(&mut self) {
+        let mut gate = self.gate.lock().unwrap_or_else(|p| p.into_inner());
+        gate.in_flight = gate.in_flight.saturating_sub(1);
+    }
 }
 
 impl BotRuntime {
@@ -58,7 +92,45 @@ impl BotRuntime {
             rooms: Arc::new(StdMutex::new(HashMap::new())),
             search_slots: Arc::new(Semaphore::new(max_parallel_searches)),
             max_parallel_searches,
+            suggestions: Arc::new(StdMutex::new(SuggestionGate::default())),
         }
+    }
+
+    /// Admit a "suggest a play" request from `player` in `room`, or refuse it.
+    ///
+    /// The cooldown belongs to the SEAT, not the connection. It used to live in
+    /// each socket's own loop, so a client that reconnected for every click
+    /// started with a fresh clock each time and could queue searches without
+    /// limit on the one CPU slot the bots share. A seat keeps its identity
+    /// across reconnects (rejoin-by-name returns the same player), so its clock
+    /// now survives them — and the number of suggestions in flight is capped
+    /// outright, whatever their origin.
+    fn admit_suggestion(
+        &self,
+        room: &str,
+        player: PlayerID,
+        min_interval: Duration,
+    ) -> Option<SuggestionTicket> {
+        let now = Instant::now();
+        let mut gate = self.suggestions.lock().unwrap_or_else(|p| p.into_inner());
+        gate.last_accepted
+            .retain(|_, accepted| now.duration_since(*accepted) < SUGGESTION_MEMORY);
+        if gate.in_flight >= MAX_SUGGESTIONS_IN_FLIGHT {
+            return None;
+        }
+        let seat = (room.to_string(), player);
+        if gate
+            .last_accepted
+            .get(&seat)
+            .is_some_and(|accepted| now.duration_since(*accepted) < min_interval)
+        {
+            return None;
+        }
+        gate.last_accepted.insert(seat, now);
+        gate.in_flight += 1;
+        Some(SuggestionTicket {
+            gate: Arc::clone(&self.suggestions),
+        })
     }
 
     pub fn active_room_drivers(&self) -> usize {
@@ -523,27 +595,24 @@ async fn run_game_for_player<
     resource_limits: Arc<ResourceLimits>,
 ) {
     debug!(logger, "Entering main game loop");
-    // Per-connection throttle for the "suggest a play" button. It lives here,
-    // in the socket's own loop, so it needs no shared state or locking.
-    let mut last_suggestion: Option<Instant> = None;
     // Handle the main game loop
     while let Some(result) = rx.recv().await {
         match serde_json::from_slice::<UserMessage>(&result) {
             Ok(msg) => {
-                // Only charge the cooldown against requests that will actually
-                // run a search, and only advance the clock when one is accepted.
-                let suggestion_allowed = if matches!(msg, UserMessage::RequestPlaySuggestion) {
-                    let now = Instant::now();
-                    let allowed = last_suggestion.is_none_or(|previous| {
-                        now.duration_since(previous) >= resource_limits.suggestion_min_interval
-                    });
-                    if allowed {
-                        last_suggestion = Some(now);
-                    }
-                    allowed
+                // The "suggest a play" throttle is per SEAT and process-wide (see
+                // `BotRuntime::admit_suggestion`). The ticket is held until the
+                // request has been answered.
+                let suggestion_ticket = if matches!(msg, UserMessage::RequestPlaySuggestion) {
+                    bot_runtime.admit_suggestion(
+                        &room,
+                        player_id,
+                        resource_limits.suggestion_min_interval,
+                    )
                 } else {
-                    true
+                    None
                 };
+                let suggestion_allowed = suggestion_ticket.is_some()
+                    || !matches!(msg, UserMessage::RequestPlaySuggestion);
                 if let Err(e) = handle_user_action(
                     logger.clone(),
                     ws_id,
@@ -567,6 +636,7 @@ async fn run_game_for_player<
                         )
                         .await;
                 }
+                drop(suggestion_ticket);
             }
             Err(e) => {
                 error!(logger, "Failed to deserialize message"; "error" => format!("{e:?}"));
@@ -739,7 +809,15 @@ async fn handle_user_action<S: Storage<VersionedGame, E> + 'static, E: Send + 's
             //
             // Honesty: `suggest_play` only ever reads `dump_state_for_player`, so
             // the reply can contain nothing the requester can't already see.
+            // Only the seat on turn can be advised. Answer everyone else at once,
+            // without queueing them behind a bot's search for a slot they would
+            // not use.
+            let on_turn = |state: &GameState| {
+                matches!(state, GameState::Play(play)
+                    if !play.game_finished() && play.trick().next_player() == Some(caller))
+            };
             let cards = match snapshot_state(ws_id, room_name, backend_storage.clone()).await {
+                Some(snapshot) if !on_turn(&snapshot.state) => vec![],
                 Some(snapshot) => match bot_runtime.search_slots.clone().acquire_owned().await {
                     Ok(search_permit) => {
                         let advise_logger = logger.clone();
@@ -819,6 +897,24 @@ async fn handle_user_action<S: Storage<VersionedGame, E> + 'static, E: Send + 's
                             bail!("This room has too many observers.");
                         }
                         _ => {}
+                    }
+                    // Bidding is not turn-based and the bots bid through an
+                    // asynchronous driver. If a bot's bid is already DUE, a human
+                    // must not be able to end the bidding first (pick up, reveal,
+                    // begin play) just by clicking before the driver's step lands
+                    // — the bid was silently lost. Let the bot's bid land instead;
+                    // the human's action no longer applies to the new position.
+                    if matches!(
+                        action,
+                        Action::PickUpKitty | Action::RevealCard | Action::BeginPlay
+                    ) {
+                        if let Some((bot, bid)) = pending_bot_bid(game)? {
+                            return Ok(game
+                                .interact(bid, bot, &op_logger)?
+                                .into_iter()
+                                .map(|(data, message)| GameMessage::Broadcast { data, message })
+                                .collect());
+                        }
                     }
                     let mut broadcasts = game.interact(action, caller, &op_logger)?;
                     if requests_reset {
@@ -1305,5 +1401,58 @@ mod bot_runtime_tests {
         let lease = runtime.request_drive("room").expect("first request starts");
         drop(lease);
         assert!(runtime.request_drive("room").is_some());
+    }
+
+    /// The ✨ cooldown belongs to the seat. It used to belong to the socket, so
+    /// reconnecting for every click reset it and queued searches without limit.
+    /// `BotRuntime` is what every connection shares, so a second "connection"
+    /// here is simply a second call.
+    #[test]
+    fn suggestion_cooldown_follows_the_seat_not_the_connection() {
+        use super::{PlayerID, MAX_SUGGESTIONS_IN_FLIGHT};
+        use std::time::Duration;
+
+        let runtime = BotRuntime::new(1);
+        let cooldown = Duration::from_secs(60);
+
+        let first = runtime.admit_suggestion("room", PlayerID(1), cooldown);
+        assert!(first.is_some());
+        // The same seat again — from this socket or a new one — must wait,
+        // whether or not the first request has been answered yet.
+        assert!(runtime
+            .admit_suggestion("room", PlayerID(1), cooldown)
+            .is_none());
+        drop(first);
+        assert!(runtime
+            .admit_suggestion("room", PlayerID(1), cooldown)
+            .is_none());
+        // Another seat, and the same seat number in another room, are unaffected.
+        assert!(runtime
+            .admit_suggestion("room", PlayerID(2), cooldown)
+            .is_some());
+        assert!(runtime
+            .admit_suggestion("other", PlayerID(1), cooldown)
+            .is_some());
+        // With no cooldown the seat is admitted again.
+        assert!(runtime
+            .admit_suggestion("room", PlayerID(1), Duration::ZERO)
+            .is_some());
+
+        // However many seats ask, only so many suggestions are in flight.
+        let runtime = BotRuntime::new(1);
+        let tickets: Vec<_> = (0..MAX_SUGGESTIONS_IN_FLIGHT)
+            .map(|seat| {
+                runtime
+                    .admit_suggestion("busy", PlayerID(seat), cooldown)
+                    .expect("under the cap")
+            })
+            .collect();
+        assert!(runtime
+            .admit_suggestion("busy", PlayerID(999), cooldown)
+            .is_none());
+        drop(tickets);
+        assert!(runtime
+            .admit_suggestion("busy", PlayerID(999), cooldown)
+            .is_some());
     }
 }

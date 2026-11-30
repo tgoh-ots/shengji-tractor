@@ -12,7 +12,15 @@ pub struct VersionedGame {
     pub(crate) room_name: Vec<u8>,
     pub(crate) game: shengji_core::game_state::GameState,
     pub(crate) associated_websockets: HashMap<PlayerID, Vec<usize>>,
+    /// Bumped by EVERY write, including ones that only touch the connection
+    /// bookkeeping. This is what storage and subscribers order by.
     pub(crate) monotonic_id: u64,
+    /// Bumped only when `game` itself changed. This is what a bot's precomputed
+    /// move is checked against: a join, a disconnect or a setting written back
+    /// unchanged leaves the position the move was planned from intact, and must
+    /// not throw away a search that took seconds.
+    #[serde(default)]
+    pub(crate) game_version: u64,
 }
 
 impl State for VersionedGame {
@@ -34,11 +42,13 @@ impl State for VersionedGame {
             ),
             associated_websockets: HashMap::new(),
             monotonic_id: 0,
+            game_version: 0,
         }
     }
 
-    /// A table with a hand under way, or with finished hands behind it, outlives
-    /// its last connected player; a lobby that never dealt a card does not.
+    /// A table with a hand under way, with finished hands behind it, or with
+    /// bots already seated outlives its last connected player; an empty lobby
+    /// that never dealt a card does not.
     ///
     /// Discarding a started game on the final disconnect made a page refresh,
     /// a locked phone, or a network blip fatal for the most common table (one
@@ -48,7 +58,10 @@ impl State for VersionedGame {
     /// lobby has nothing to lose, and keeping every abandoned one would let
     /// anybody fill the room table just by connecting.
     fn retain_without_subscribers(&self) -> bool {
-        self.game.has_progress()
+        // A lobby somebody has seated bots in is set-up work worth coming back
+        // to as well (a locked phone before pressing Start). The cap on
+        // unobserved rooms bounds what that can cost.
+        self.game.has_progress() || !self.game.bots().is_empty()
     }
 }
 

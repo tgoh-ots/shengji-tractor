@@ -5384,6 +5384,38 @@ fn test_enoch_flip_applies_through_the_production_plan_apply_path() {
     }
 }
 
+/// `pending_bot_bid` is what the server asks before letting a human end the
+/// bidding: it must report exactly the bid the driver is about to make, and
+/// nothing when no bot wants one.
+#[test]
+fn test_pending_bot_bid_is_the_bid_the_driver_is_about_to_make() {
+    use crate::bot::pending_bot_bid;
+
+    let logger = null_logger();
+
+    // An Enoch bot is due to flip the standing declaration.
+    let (mut game, _host, _standing_bot, flipping_bot) = enoch_bot_flip_fixture(&logger);
+    let (bidder, bid) = pending_bot_bid(&game).unwrap().expect("a flip is due");
+    assert_eq!(bidder, flipping_bot);
+    assert!(matches!(bid, Action::Bid(_, _)));
+    match next_bot_action(&game, true).unwrap() {
+        Some((planned_by, Action::Bid(_, _))) => assert_eq!(planned_by, bidder),
+        other => panic!("the driver plans something else: {other:?}"),
+    }
+    // Once it has landed, nothing further is pending.
+    game.interact(bid, bidder, &logger).unwrap();
+    assert!(pending_bot_bid(&game).unwrap().is_none());
+
+    // No bot has anything to declare with: nothing is pending.
+    let (game, _, _) = pinned_bot_landlord_no_bid_setup(&logger, true);
+    assert!(pending_bot_bid(&game).unwrap().is_none());
+
+    // Outside the bidding it never has anything to say (and never searches).
+    let mut lobby = InteractiveGame::new();
+    lobby.register("host".to_string()).unwrap();
+    assert!(pending_bot_bid(&lobby).unwrap().is_none());
+}
+
 /// Whole all-bot hands must complete through the PRODUCTION plan/apply path, for
 /// every phase and rule variant the driver has a special case for. Any state in
 /// which the cheap classifier and the planner disagree surfaces here as a
@@ -5492,6 +5524,109 @@ fn test_a_table_between_hands_still_has_progress_to_keep() {
         between_hands.has_progress(),
         "the pause between hands must not look like an untouched lobby"
     );
+}
+
+/// A fully-dealt draw phase with NO bid, a BOT pinned as landlord, and a human
+/// who either does or does not hold the level card (the only thing they could
+/// declare with).
+fn pinned_bot_landlord_no_bid_setup(
+    logger: &Logger,
+    human_holds_level_card: bool,
+) -> (InteractiveGame, PlayerID, PlayerID) {
+    use shengji_mechanics::types::cards::{C_3, C_4, S_2, S_3};
+
+    let mut game = InteractiveGame::new();
+    let (host, _) = game.register("host".to_string()).unwrap();
+    let mut bot_ids = vec![];
+    for _ in 0..3 {
+        let msgs = game
+            .interact(
+                Action::AddAIPlayer {
+                    difficulty: BotDifficulty::Easy,
+                },
+                host,
+                logger,
+            )
+            .unwrap();
+        bot_ids.push(added_bot_id(&msgs));
+    }
+    game.interact(Action::StartGame, host, logger).unwrap();
+    let landlord = bot_ids[0];
+
+    let mut json = serde_json::to_value(game.dump_state().unwrap()).unwrap();
+    {
+        let draw = json.get_mut("Draw").expect("must be in Draw phase");
+        draw["deck"] = serde_json::json!([]);
+        draw["bids"] = serde_json::json!([]);
+        draw["autobid"] = serde_json::Value::Null;
+        draw["propagated"]["landlord"] = serde_json::json!(landlord.0);
+
+        let s2 = S_2.as_char().to_string();
+        let s3 = S_3.as_char().to_string();
+        let c3 = C_3.as_char().to_string();
+        let c4 = C_4.as_char().to_string();
+        let mut hands_map = serde_json::Map::new();
+        for pl in draw["propagated"]["players"].as_array().unwrap() {
+            let id = pl["id"].as_u64().unwrap() as usize;
+            let hand = if id == host.0 && human_holds_level_card {
+                serde_json::json!({ s2.clone(): 1, s3.clone(): 1, c3.clone(): 1 })
+            } else {
+                // Nothing to declare with, so no bot bids and the human (in the
+                // other variant) cannot either.
+                serde_json::json!({ c3.clone(): 2, c4.clone(): 2 })
+            };
+            hands_map.insert(id.to_string(), hand);
+        }
+        draw["hands"]["hands"] = serde_json::Value::Object(hands_map);
+    }
+    let patched: GameState = serde_json::from_value(json).expect("patched Draw must deserialize");
+    (InteractiveGame::new_from_state(patched), host, landlord)
+}
+
+/// A pinned BOT landlord reveals the bottom when nobody declares, and that ends
+/// the bidding. It used to do so the instant the deal ended, so a human whose
+/// last card was the level card never got to declare. It must wait for every
+/// human who COULD still declare — and for nobody else.
+#[test]
+fn test_pinned_bot_landlord_waits_for_a_human_who_can_still_declare() {
+    let logger = null_logger();
+
+    // The human holds the level card: the production driver parks...
+    let (mut game, host, landlord) = pinned_bot_landlord_no_bid_setup(&logger, true);
+    let reveals = |game: &InteractiveGame, respect_window: bool, landlord: PlayerID| {
+        matches!(
+            next_bot_action(game, respect_window).unwrap(),
+            Some((who, Action::RevealCard)) if who == landlord
+        )
+    };
+    assert!(next_bot_action(&game, true).unwrap().is_none());
+    assert!(crate::bot::is_parked_awaiting_human_done_bidding(&game).unwrap());
+    advance_bots(&mut game, &logger, true).unwrap();
+    match game.dump_state().unwrap() {
+        GameState::Draw(p) => assert!(!p.bid_decided(), "the bottom was revealed early"),
+        other => panic!("left the draw phase without the human: {other:?}"),
+    }
+    // ...a non-interactive driver does not (nobody would ever click)...
+    assert!(reveals(&game, false, landlord));
+    // ...and once the human passes, the bot reveals.
+    game.interact(Action::MarkBiddingDone { ready: true }, host, &logger)
+        .unwrap();
+    assert!(reveals(&game, true, landlord));
+
+    // The human could instead have declared: then there is a bid, and the
+    // ordinary bid-decided flow takes over.
+    let (mut game, host, _) = pinned_bot_landlord_no_bid_setup(&logger, true);
+    game.interact(
+        Action::Bid(shengji_mechanics::types::cards::S_2, 1),
+        host,
+        &logger,
+    )
+    .unwrap();
+    assert!(matches!(game.dump_state().unwrap(), GameState::Draw(p) if p.bid_decided()));
+
+    // A human with nothing to declare is not waited for.
+    let (game, _, landlord) = pinned_bot_landlord_no_bid_setup(&logger, false);
+    assert!(reveals(&game, true, landlord));
 }
 
 /// Step-3(c) regression: the NEW "no valid bids => implicitly done" rule must NOT

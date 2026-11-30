@@ -165,8 +165,21 @@ class Draw extends React.Component<IDrawProps, IDrawState> {
     const bidDecided =
       this.props.state.bids.length > 0 || this.props.state.autobid != null;
     const isStandingWinner = playerId >= 0 && next === playerId;
+    // With a BOT pinned as landlord and no bid yet, the bot reveals the bottom
+    // (ending the bidding) as soon as every human who could still declare has
+    // passed — so that is a bidding window too, and needs the same button.
+    const pinnedLandlord = this.props.state.propagated.landlord;
+    const botLandlordWaiting =
+      !bidDecided &&
+      pinnedLandlord !== null &&
+      pinnedLandlord !== undefined &&
+      (this.props.state.propagated.bots ?? []).some(
+        (bot) => bot.player_id === pinnedLandlord,
+      );
     const showDoneBidding =
-      playerId >= 0 && deckDrawn && bidDecided && !isStandingWinner;
+      playerId >= 0 &&
+      deckDrawn &&
+      ((bidDecided && !isStandingWinner) || botLandlordWaiting);
     const isDoneBidding =
       playerId >= 0 && (this.props.state.done_bidding ?? []).includes(playerId);
 

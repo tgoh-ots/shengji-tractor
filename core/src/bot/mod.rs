@@ -941,7 +941,67 @@ pub fn is_parked_awaiting_human_done_bidding(game: &InteractiveGame) -> Result<b
             GameState::Draw(p)
                 if p.done_drawing() && p.bid_decided() && !p.all_humans_done_bidding()
         )),
+        // ...or a pinned bot landlord waiting to reveal the bottom.
+        Some((_, Action::RevealCard)) => Ok(matches!(
+            game.dump_state()?,
+            GameState::Draw(p) if p.done_drawing() && !p.all_humans_done_bidding()
+        )),
         _ => Ok(false),
+    }
+}
+
+/// The trump declaration some seated bot wants to make from its own hand, if
+/// any. Hand evaluation only — no search.
+fn bot_declaration(
+    p: &crate::game_state::draw_phase::DrawPhase,
+    state: &GameState,
+) -> Option<(PlayerID, Action)> {
+    state.propagated().players().iter().find_map(|player| {
+        let difficulty = bot_for(state, player.id)?;
+        let bid = policy::choose_bid(p, player.id, difficulty)?;
+        Some((player.id, Action::Bid(bid.card, bid.count)))
+    })
+}
+
+/// The over-bid some seated bot wants to make in a finalized kitty-theft round,
+/// if any. Each bot decides from its own observed state; no search.
+fn bot_exchange_bid(
+    game: &InteractiveGame,
+    state: &GameState,
+) -> Result<Option<(PlayerID, Action)>, Error> {
+    for player in state.propagated().players() {
+        if let Some(difficulty) = bot_for(state, player.id) {
+            let view = observed_state(game, player.id, difficulty)?;
+            let exchange = match &view {
+                GameState::Exchange(exchange) => exchange,
+                _ => continue,
+            };
+            if let Some(bid) = policy::choose_exchange_bid(exchange, player.id, difficulty) {
+                return Ok(Some((player.id, Action::Bid(bid.card, bid.count))));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The bid a bot is DUE to make right now, if any: the bid-producing part of
+/// [`next_bot_action`], which is cheap (hand evaluation, never a search) and so
+/// can be asked under the game lock.
+///
+/// Bidding is not turn-based, and the bots act through an asynchronous driver.
+/// That leaves a window in which a human can end the bidding — pick up the
+/// kitty, reveal the bottom, begin play — while a bot's declaration is planned
+/// but not yet applied, and the declaration is then silently lost. The server
+/// asks this before applying such an action, and lets the bot's bid land first.
+pub fn pending_bot_bid(game: &InteractiveGame) -> Result<Option<(PlayerID, Action)>, Error> {
+    let state = game.dump_state()?;
+    match &state {
+        GameState::Draw(p) if p.done_drawing() && p.bid_decided() => Ok(enoch_flip_bid(p, &state)),
+        GameState::Draw(p) if p.done_drawing() => Ok(bot_declaration(p, &state)),
+        GameState::Exchange(p) if p.kitty_theft_enabled() && p.finalized() => {
+            bot_exchange_bid(game, &state)
+        }
+        _ => Ok(None),
     }
 }
 
@@ -1007,15 +1067,8 @@ fn next_bot_action(
                         // and valid bids (never another seat's cards), exactly like
                         // the post-draw declaration path below.
                         if !p.bid_decided() {
-                            for player in state.propagated().players() {
-                                if let Some(d) = bot_for(&state, player.id) {
-                                    if let Some(bid) = policy::choose_bid(p, player.id, d) {
-                                        return Ok(Some((
-                                            player.id,
-                                            Action::Bid(bid.card, bid.count),
-                                        )));
-                                    }
-                                }
+                            if let Some(declaration) = bot_declaration(p, &state) {
+                                return Ok(Some(declaration));
                             }
                         }
                         // No declaration: the bot whose turn it is draws its card.
@@ -1106,12 +1159,8 @@ fn next_bot_action(
                 // non-landlord bots could never declare. That is the reported
                 // "the bots don't bid during the draw phase at all" bug: it only
                 // manifested from round two onward, once a landlord was pinned.
-                for player in state.propagated().players() {
-                    if let Some(difficulty) = bot_for(&state, player.id) {
-                        if let Some(bid) = policy::choose_bid(p, player.id, difficulty) {
-                            return Ok(Some((player.id, Action::Bid(bid.card, bid.count))));
-                        }
-                    }
+                if let Some(declaration) = bot_declaration(p, &state) {
+                    return Ok(Some(declaration));
                 }
 
                 // No bot wanted a strategic declaration. Resolve the remaining
@@ -1141,6 +1190,17 @@ fn next_bot_action(
                     return match bot_for(&state, landlord) {
                         Some(_) if landlord_is_no_trump => {
                             Ok(Some((landlord, Action::PickUpKitty)))
+                        }
+                        // Revealing the bottom ENDS the bidding. A human who
+                        // holds a legal declaration — typically because the last
+                        // card they drew was the level card — must get the
+                        // chance to make it first; the bot used to reveal the
+                        // instant the deal ended. Park until every human who
+                        // could still declare has said they are done. A human
+                        // with nothing to declare is implicitly done, so the
+                        // common case does not wait at all.
+                        Some(_) if respect_human_bid_window && !p.all_humans_done_bidding() => {
+                            Ok(None)
                         }
                         Some(_) => Ok(Some((landlord, Action::RevealCard))),
                         None => Ok(None),
@@ -1183,19 +1243,8 @@ fn next_bot_action(
                 // overbid before the standing winner picks up the kitty. Legal
                 // bids strictly ascend a finite lattice, so repeated driver calls
                 // cannot loop indefinitely.
-                for player in state.propagated().players() {
-                    if let Some(difficulty) = bot_for(&state, player.id) {
-                        let view = observed_state(game, player.id, difficulty)?;
-                        let exchange = match &view {
-                            GameState::Exchange(exchange) => exchange,
-                            _ => continue,
-                        };
-                        if let Some(bid) =
-                            policy::choose_exchange_bid(exchange, player.id, difficulty)
-                        {
-                            return Ok(Some((player.id, Action::Bid(bid.card, bid.count))));
-                        }
-                    }
+                if let Some(overbid) = bot_exchange_bid(game, &state)? {
+                    return Ok(Some(overbid));
                 }
 
                 // Strategic bot overbids above are still allowed while humans

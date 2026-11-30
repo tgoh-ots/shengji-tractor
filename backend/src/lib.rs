@@ -454,6 +454,60 @@ pub async fn enforce_ws_origin<B>(
     next.run(request).await
 }
 
+/// Longest a single outbound frame may take to be accepted by the socket.
+///
+/// A client that has stopped reading (a suspended tab, a dead mobile link the
+/// kernel has not noticed, a deliberately stalled peer) fills its TCP window,
+/// after which `send` never completes — and every broadcast for its room piles
+/// up behind it in the connection's queue, each one a full game state. Waiting
+/// this long for one frame means the peer is not coming back in any useful
+/// sense; the connection is closed and the client's own reconnect logic takes
+/// over.
+const OUTBOUND_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Most frames that may be queued for one socket. Reaching it without a send
+/// timing out means frames are being produced far faster than this peer takes
+/// them; the remedy is the same.
+const MAX_OUTBOUND_BACKLOG: usize = 512;
+
+/// Why [`pump_outbound`] stopped.
+#[derive(Debug, PartialEq, Eq)]
+enum OutboundEnd {
+    /// The connection's handler finished and dropped its sender.
+    QueueClosed,
+    /// The socket reported an error.
+    SocketError,
+    /// One frame was not accepted within the timeout.
+    PeerStalled,
+    /// More than the permitted number of frames were waiting.
+    Backlog,
+}
+
+/// Forward queued frames to the socket until the queue closes, the socket
+/// fails, or the peer shows it is not reading. Dropping the queue on return
+/// frees whatever was still waiting.
+async fn pump_outbound<S>(
+    mut queue: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut socket: S,
+    send_timeout: std::time::Duration,
+    max_backlog: usize,
+) -> OutboundEnd
+where
+    S: futures::Sink<Message> + Unpin,
+{
+    while let Some(frame) = queue.recv().await {
+        if queue.len() > max_backlog {
+            return OutboundEnd::Backlog;
+        }
+        match tokio::time::timeout(send_timeout, socket.send(Message::Binary(frame))).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => return OutboundEnd::SocketError,
+            Err(_) => return OutboundEnd::PeerStalled,
+        }
+    }
+    OutboundEnd::QueueClosed
+}
+
 pub async fn handle_websocket(
     ws: WebSocketUpgrade,
     Extension(backend_storage): Extension<HashMapStorage<VersionedGame>>,
@@ -470,17 +524,28 @@ pub async fn handle_websocket(
         let logger = ROOT_LOGGER.new(o!("ws_id" => ws_id));
         info!(logger, "Websocket connection initialized");
         // Split the socket into a sender and receive of messages.
-        let (mut user_ws_tx, mut user_ws_rx) = ws.split();
+        let (user_ws_tx, mut user_ws_rx) = ws.split();
 
         // Use an unbounded channel to handle buffering and flushing of messages
-        // to the websocket...
+        // to the websocket. "Unbounded" is the channel's type, not its
+        // behaviour: `pump_outbound` gives up on a peer that stops reading, and
+        // tells the reader task to end the connection, so the queue cannot grow
+        // without limit behind a stalled socket.
         let logger_ = logger.clone();
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let writer_gave_up = Arc::new(tokio::sync::Notify::new());
+        let writer_gave_up_ = Arc::clone(&writer_gave_up);
         tokio::task::spawn(async move {
-            while let Some(v) = rx.recv().await {
-                let _ = user_ws_tx.send(Message::Binary(v)).await;
+            let end =
+                pump_outbound(rx, user_ws_tx, OUTBOUND_SEND_TIMEOUT, MAX_OUTBOUND_BACKLOG).await;
+            match end {
+                OutboundEnd::QueueClosed => debug!(logger_, "Ending tx task"),
+                other => {
+                    warn!(logger_, "Closing connection: outbound path failed";
+                        "reason" => format!("{other:?}"));
+                    writer_gave_up_.notify_one();
+                }
             }
-            debug!(logger_, "Ending tx task");
         });
 
         // And another channel to receive messages from the websocket
@@ -491,7 +556,16 @@ pub async fn handle_websocket(
         let mut rate_limiter =
             security::TokenBucket::new(resource_limits.msg_burst, resource_limits.msg_rate_per_sec);
         tokio::task::spawn(async move {
-            while let Some(result) = user_ws_rx.next().await {
+            loop {
+                let result = tokio::select! {
+                    next = user_ws_rx.next() => match next {
+                        Some(result) => result,
+                        None => break,
+                    },
+                    // The writer has stopped: nothing this client is sent will
+                    // arrive, so end the connection through the normal path.
+                    _ = writer_gave_up.notified() => break,
+                };
                 match result {
                     Ok(Message::Close(_)) => {
                         break;
@@ -588,6 +662,75 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(CARDS_JSON_FROM_FILE).unwrap(),
             "Run `yarn download-cards-json` with the backend running to sync the generated cards.json file"
         );
+    }
+}
+
+#[cfg(test)]
+mod outbound_tests {
+    //! A connection's outbound queue must not grow without limit behind a peer
+    //! that has stopped reading.
+
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+    use std::time::Duration;
+
+    use axum::extract::ws::Message;
+    use tokio::sync::mpsc;
+
+    use super::{pump_outbound, OutboundEnd};
+
+    /// A socket whose peer never reads: it is never ready for another frame.
+    struct StalledSocket;
+
+    impl futures::Sink<Message> for StalledSocket {
+        type Error = ();
+
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Pending
+        }
+        fn start_send(self: Pin<&mut Self>, _: Message) -> Result<(), ()> {
+            Ok(())
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Pending
+        }
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_peer_that_stops_reading_is_given_up_on() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        for _ in 0..3 {
+            tx.send(vec![0u8; 16]).unwrap();
+        }
+        let end = pump_outbound(rx, StalledSocket, Duration::from_millis(20), 512).await;
+        assert_eq!(end, OutboundEnd::PeerStalled);
+        // The queue went with it: later broadcasts are refused, not stored.
+        assert!(tx.send(vec![0u8; 16]).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_backlog_beyond_the_limit_ends_the_connection() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        for _ in 0..10 {
+            tx.send(vec![0u8; 16]).unwrap();
+        }
+        let end = pump_outbound(rx, futures::sink::drain(), Duration::from_secs(5), 4).await;
+        assert_eq!(end, OutboundEnd::Backlog);
+        assert!(tx.send(vec![0u8; 16]).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_healthy_peer_receives_everything_until_the_handler_finishes() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        for _ in 0..4 {
+            tx.send(vec![0u8; 16]).unwrap();
+        }
+        drop(tx);
+        let end = pump_outbound(rx, futures::sink::drain(), Duration::from_secs(5), 4).await;
+        assert_eq!(end, OutboundEnd::QueueClosed);
     }
 }
 

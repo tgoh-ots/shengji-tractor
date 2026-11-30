@@ -584,23 +584,32 @@ fn rng_for(p: &PlayPhase, me: PlayerID) -> StdRng {
 /// snapshot, the queue wait for a CPU slot, and the round trip.
 const MAX_SUGGEST_BUDGET_MS: u64 = 3500;
 
+/// A suggestion's budget as a multiple of the base per-decision budget. At the
+/// production base (2200ms) this lands on [`MAX_SUGGEST_BUDGET_MS`].
+const SUGGEST_BUDGET_MULT: f64 = 1.6;
+
 /// The wall-clock budget (ms) for a human-requested play suggestion.
 ///
 /// A suggestion is NOT a bot move: a human is sitting there watching a spinner,
-/// so it is capped at the BASE per-decision budget rather than the Grandmaster
-/// tier's `GM_BUDGET_MULT` (3×, ~6.6s at the production base). The advisor keeps
-/// Grandmaster's search SHAPE (wide root, full-hand rollouts, high world cap) and
-/// simply completes fewer worlds inside the smaller budget. Override with
-/// `SHENGJI_SUGGEST_BUDGET_MS`, which is still clamped to
-/// [`MAX_SUGGEST_BUDGET_MS`] so no configuration can trip the client's
-/// lost-connection heuristic.
+/// so it gets less than the Grandmaster tier's `GM_BUDGET_MULT` (3×, ~6.6s at
+/// the production base). But the search is starved at the base budget — an
+/// opening lead completes about 30 worlds in 2.2s, and at that depth the search
+/// is barely better than the playbook's own first choice
+/// (`docs/grandmaster-lab-2026-11.md`) — so the advisor takes as much as the
+/// client can wait for: [`SUGGEST_BUDGET_MULT`] × the base budget, never more
+/// than [`MAX_SUGGEST_BUDGET_MS`]. It keeps Grandmaster's search SHAPE (wide
+/// root, full-hand rollouts, high world cap) and simply completes fewer worlds
+/// than the bot. Scaling with the base budget keeps benchmarks and tests that
+/// lower `SHENGJI_BOT_BUDGET_MS` fast. `SHENGJI_SUGGEST_BUDGET_MS` overrides it,
+/// still clamped, so no configuration can trip the client's lost-connection
+/// heuristic.
 fn suggest_budget_ms() -> u64 {
     std::env::var("SHENGJI_SUGGEST_BUDGET_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&v| v > 0)
-        .unwrap_or_else(search_budget_ms)
-        .min(MAX_SUGGEST_BUDGET_MS)
+        .unwrap_or_else(|| (search_budget_ms() as f64 * SUGGEST_BUDGET_MULT) as u64)
+        .clamp(1, MAX_SUGGEST_BUDGET_MS)
 }
 
 /// The play the **Grandmaster** tier — the apex HONEST tier — would make in
@@ -615,7 +624,8 @@ fn suggest_budget_ms() -> u64 {
 /// always a legal move.
 ///
 /// The one deliberate difference is the time budget (see [`suggest_budget_ms`]):
-/// a human waiting on a click gets the base budget, not Grandmaster's 3×.
+/// a human waiting on a click gets 3.5s at the production base, not
+/// Grandmaster's 6.6s.
 ///
 /// # Honesty invariant
 ///
@@ -746,11 +756,23 @@ fn honest_search_config(
     }
 }
 
-/// Experimental search features for the Grandmaster tier — and therefore for the
-/// ✨ advisor, which runs the same search — as a comma-separated list of
-/// [`EnochFeatures`] names in `GM_FEATURES` (e.g. `GM_FEATURES=evidence-gate`).
-/// Default: none, which is what every measurement of "Grandmaster" in the docs
-/// refers to. An unparseable value is ignored rather than half-applied. Read
+/// The search features the Grandmaster tier runs with when `GM_FEATURES` is not
+/// set: the evidence gate.
+///
+/// The search is noisy — on a fresh draw of worlds a 16-world search changes its
+/// own move in 45% of decisions — so Grandmaster leaves the playbook's first
+/// choice only when the rollouts show, on the same worlds, that another candidate
+/// is better by more than one standard error. That was worth about a tenth of a
+/// point per decision in every measurement (five runs, two depths, both oracles;
+/// `docs/grandmaster-lab-2026-11.md`), at no cost. Measurements of "Grandmaster"
+/// dated before 2026-11-30 are of the ungated search (`GM_FEATURES=none`).
+const DEFAULT_GRANDMASTER_FEATURES: EnochFeatures = EnochFeatures::EVIDENCE_GATE;
+
+/// Search features for the Grandmaster tier — and therefore for the ✨ advisor,
+/// which runs the same search. `GM_FEATURES` replaces the default with a
+/// comma-separated list of [`EnochFeatures`] names (`GM_FEATURES=none` for the
+/// plain search, `GM_FEATURES=evidence-gate,kitty-inference` to add an
+/// experiment). An unparseable value is ignored rather than half-applied. Read
 /// once per process.
 fn grandmaster_features() -> EnochFeatures {
     static FEATURES: std::sync::OnceLock<EnochFeatures> = std::sync::OnceLock::new();
@@ -758,7 +780,7 @@ fn grandmaster_features() -> EnochFeatures {
         std::env::var("GM_FEATURES")
             .ok()
             .and_then(|spec| EnochFeatures::parse(&spec).ok())
-            .unwrap_or_else(EnochFeatures::empty)
+            .unwrap_or(DEFAULT_GRANDMASTER_FEATURES)
     })
 }
 
@@ -1592,6 +1614,7 @@ mod suggestion_tests {
     use std::time::Duration;
 
     use super::{honest_search_config, suggest_budget_ms, Knobs, MAX_SUGGEST_BUDGET_MS};
+    use crate::bot::enoch::EnochFeatures;
     use crate::bot::search::Policy;
     use crate::bot::BotDifficulty;
 
@@ -1641,10 +1664,35 @@ mod suggestion_tests {
         assert_ne!(advice.rollout_tricks, enoch.rollout_tricks);
         assert_ne!(advice.max_worlds, enoch.max_worlds);
 
-        // The one deliberate difference: a human gets the base budget (never
-        // more than the client can wait for), the bot gets Grandmaster's 3x.
-        assert_eq!(advice.time_budget, Duration::from_millis(2200));
+        // The one deliberate difference: a human gets as much as the client can
+        // wait for, the bot gets Grandmaster's 3x.
+        assert_eq!(
+            advice.time_budget,
+            Duration::from_millis(MAX_SUGGEST_BUDGET_MS)
+        );
         assert_eq!(bot.time_budget, Duration::from_millis(6600));
-        assert!(advice.time_budget <= Duration::from_millis(MAX_SUGGEST_BUDGET_MS));
+
+        // Both run with the evidence gate unless GM_FEATURES says otherwise.
+        if std::env::var_os("GM_FEATURES").is_none() {
+            assert_eq!(advice.enoch_features, EnochFeatures::EVIDENCE_GATE);
+        }
+    }
+
+    /// The suggestion budget follows the base budget down (so tests and
+    /// benchmarks that shrink it stay fast) and never exceeds what the client
+    /// can wait for, however large the base budget is.
+    #[test]
+    fn suggestion_budget_scales_with_the_base_budget_and_is_capped() {
+        if std::env::var_os("SHENGJI_SUGGEST_BUDGET_MS").is_some() {
+            return;
+        }
+        {
+            let _budget = super::scoped_search_budget_ms(100);
+            assert_eq!(suggest_budget_ms(), 160);
+        }
+        {
+            let _budget = super::scoped_search_budget_ms(60_000);
+            assert_eq!(suggest_budget_ms(), MAX_SUGGEST_BUDGET_MS);
+        }
     }
 }
